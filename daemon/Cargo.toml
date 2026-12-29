@@ -1,0 +1,19 @@
+[package]
+name = "dash-manager-daemon"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Privileged hardware daemon for Dash Manager on Xiaomi Dash (MT6991)"
+
+[[bin]]
+name = "dashd"
+path = "src/main.rs"
+
+[lib]
+name = "dash_manager_daemon"
+path = "src/lib.rs"
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+libc = "0.2"
