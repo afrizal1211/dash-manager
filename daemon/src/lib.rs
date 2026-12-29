@@ -10,6 +10,7 @@ pub mod cpu;
 pub mod dash;
 pub mod display;
 pub mod gpu;
+pub mod lock;
 pub mod memory;
 pub mod node;
 pub mod per_app;

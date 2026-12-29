@@ -18,8 +18,11 @@ use serde_json::Value;
 /// Protocol revision. The app refuses a daemon it does not speak to.
 pub const VERSION: &str = "1";
 
-/// Primary control socket under the state directory.
-pub const SOCKET_NAME: &str = "dashd";
+/// Control socket: an abstract Unix socket (`@dash-manager-dashd`).
+///
+/// An abstract name has no filesystem entry, so the app's UID does not need
+/// permission on a directory; the daemon's SO_PEERCRED check is the only gate.
+pub const SOCKET_NAME: &str = "dash-manager-dashd";
 
 /// Reverse socket the daemon opens back to the app.
 pub const REVERSE_SOCKET_NAME: &str = "dashd-reverse";

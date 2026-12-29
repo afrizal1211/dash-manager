@@ -27,14 +27,17 @@ pub fn ladder_hz() -> Result<Vec<u64>, String> {
     Ok(values)
 }
 
-/// The ladder index for a floor: the fastest step at or below the request.
+/// The ladder index for a floor: the fastest step that still meets the
+/// request. A higher index is a slower step, so this is the slowest index
+/// whose frequency is at or above `target_hz`.
 pub fn index_for_floor(target_hz: u64, ladder: &[u64]) -> Option<usize> {
-    ladder.iter().position(|step| *step <= target_hz)
+    ladder.iter().rposition(|step| *step >= target_hz)
 }
 
-/// The ladder index for a ceiling: the slowest step at or above the request.
+/// The ladder index for a ceiling: the fastest step that stays at or below
+/// the request, which is the lowest such index.
 pub fn index_for_ceiling(target_hz: u64, ladder: &[u64]) -> Option<usize> {
-    ladder.iter().rposition(|step| *step >= target_hz)
+    ladder.iter().position(|step| *step <= target_hz)
 }
 
 /// Publish a floor and ceiling pair through the GED index nodes.
@@ -48,9 +51,9 @@ pub fn apply_range(min_hz: u64, max_hz: u64) -> Result<(usize, usize), String> {
     }
     let ladder = ladder_hz()?;
     let floor = index_for_floor(min_hz, &ladder)
-        .ok_or_else(|| format!("the GPU ladder has no step at or below {min_hz} Hz"))?;
+        .ok_or_else(|| format!("the GPU ladder has no step at or above {min_hz} Hz"))?;
     let ceiling = index_for_ceiling(max_hz, &ladder)
-        .ok_or_else(|| format!("the GPU ladder has no step at or above {max_hz} Hz"))?;
+        .ok_or_else(|| format!("the GPU ladder has no step at or below {max_hz} Hz"))?;
     node::write(Path::new(dash::GPU_GED_BOOST), &format!("{floor}\n"))?;
     node::write(Path::new(dash::GPU_GED_UPBOUND), &format!("{ceiling}\n"))?;
     Ok((floor, ceiling))
@@ -66,8 +69,8 @@ pub fn release() -> Result<(), String> {
 /// The live floor and ceiling as frequency, for readback in the app.
 pub fn live() -> Result<(u64, u64), String> {
     let ladder = ladder_hz()?;
-    let floor_index = node::read_number(Path::new(dash::GPU_GED_BOOST))?.max(0) as usize;
-    let ceiling_index = node::read_number(Path::new(dash::GPU_GED_UPBOUND))?.max(0) as usize;
+    let floor_index = node::read_first_number(Path::new(dash::GPU_GED_BOOST))?.max(0) as usize;
+    let ceiling_index = node::read_first_number(Path::new(dash::GPU_GED_UPBOUND))?.max(0) as usize;
     let floor = ladder.get(floor_index).copied().unwrap_or(0);
     let ceiling = ladder.get(ceiling_index).copied().unwrap_or(0);
     Ok((floor, ceiling))
@@ -82,21 +85,25 @@ mod tests {
     }
 
     #[test]
-    fn a_floor_resolves_to_the_step_at_or_below_it() {
+    fn a_floor_resolves_to_the_step_at_or_above_it() {
         let ladder = ladder();
         assert_eq!(index_for_floor(1_612_000_000, &ladder), Some(0));
         assert_eq!(index_for_floor(1_300_000_000, &ladder), Some(1));
-        assert_eq!(index_for_floor(1_000_000_000, &ladder), Some(2));
-        assert_eq!(index_for_floor(500_000_000, &ladder), None);
+        assert_eq!(index_for_floor(1_000_000_000, &ladder), Some(1));
+        assert_eq!(index_for_floor(1_500_000_000, &ladder), Some(0));
+        // Below the slowest step every step satisfies the floor: the slowest
+        // one is the tightest answer.
+        assert_eq!(index_for_floor(500_000_000, &ladder), Some(3));
     }
 
     #[test]
-    fn a_ceiling_resolves_to_the_step_at_or_above_it() {
+    fn a_ceiling_resolves_to_the_step_at_or_below_it() {
         let ladder = ladder();
         assert_eq!(index_for_ceiling(1_612_000_000, &ladder), Some(0));
-        assert_eq!(index_for_ceiling(1_500_000_000, &ladder), Some(0));
-        assert_eq!(index_for_ceiling(1_000_000_000, &ladder), Some(1));
-        assert_eq!(index_for_ceiling(2_000_000_000, &ladder), None);
+        assert_eq!(index_for_ceiling(1_500_000_000, &ladder), Some(1));
+        assert_eq!(index_for_ceiling(1_000_000_000, &ladder), Some(2));
+        assert_eq!(index_for_ceiling(1_700_000_000, &ladder), Some(0));
+        assert_eq!(index_for_ceiling(500_000_000, &ladder), None);
     }
 
     #[test]

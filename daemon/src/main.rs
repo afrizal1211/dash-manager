@@ -7,7 +7,8 @@
 use dash_manager_daemon::protocol;
 use dash_manager_daemon::service;
 use std::io::{BufRead, BufReader, Write};
-use std::os::unix::net::{UnixListener, UnixStream};
+use std::os::linux::net::SocketAddrExt;
+use std::os::unix::net::{SocketAddr, UnixListener, UnixStream};
 
 /// The state directory the root module installs.
 const STATE_DIR: &str = "/data/adb/dash-manager";
@@ -28,21 +29,56 @@ fn main() {
             }
         }
     }
+    if let Some(line) = request_line() {
+        if let Err(error) = request(&line) {
+            eprintln!("dashd: {error}");
+            std::process::exit(1);
+        }
+        return;
+    }
     if let Err(error) = serve() {
         eprintln!("dashd: {error}");
         std::process::exit(1);
     }
 }
 
+/// The request after `request` on the command line, if this is a client run.
+fn request_line() -> Option<String> {
+    let mut arguments = std::env::args().skip(1);
+    if arguments.next().as_deref() != Some("request") {
+        return None;
+    }
+    let line = arguments.collect::<Vec<_>>().join(" ");
+    Some(line)
+}
+
+/// Send one request to a running daemon and print its answer.
+fn request(line: &str) -> Result<(), String> {
+    let address = SocketAddr::from_abstract_name(protocol::SOCKET_NAME.as_bytes())
+        .map_err(|error| format!("socket address: {error}"))?;
+    let mut stream = UnixStream::connect_addr(&address)
+        .map_err(|error| format!("connect @{}: {error}", protocol::SOCKET_NAME))?;
+    stream
+        .write_all(format!("{line}\n").as_bytes())
+        .map_err(|error| format!("write: {error}"))?;
+    let mut answer = String::new();
+    BufReader::new(stream)
+        .read_line(&mut answer)
+        .map_err(|error| format!("read: {error}"))?;
+    print!("{answer}");
+    Ok(())
+}
+
 fn serve() -> Result<(), String> {
-    let socket = std::path::Path::new(STATE_DIR).join(protocol::SOCKET_NAME);
-    let _ = std::fs::remove_file(&socket);
-    let listener = UnixListener::bind(&socket)
-        .map_err(|error| format!("bind {}: {error}", socket.display()))?;
-    // The socket is root-only on disk too: the UID check below is the real
-    // gate, but a socket no one else can open is a second lock on the door.
-    std::fs::set_permissions(&socket, std::os::unix::fs::PermissionsExt::from_mode(0o600))
-        .map_err(|error| format!("chmod {}: {error}", socket.display()))?;
+    let state = std::path::Path::new(STATE_DIR);
+    std::fs::create_dir_all(state).map_err(|error| format!("{}: {error}", state.display()))?;
+    // Held for the life of the daemon: a second instance exits instead of
+    // unlinking the live socket and writing the same nodes.
+    let _lock = dash_manager_daemon::lock::acquire(&state.join("dashd.lock"))?;
+    let address = SocketAddr::from_abstract_name(protocol::SOCKET_NAME.as_bytes())
+        .map_err(|error| format!("socket address: {error}"))?;
+    let listener = UnixListener::bind_addr(&address)
+        .map_err(|error| format!("bind @{}: {error}", protocol::SOCKET_NAME))?;
     for stream in listener.incoming() {
         match stream {
             Ok(stream) => {

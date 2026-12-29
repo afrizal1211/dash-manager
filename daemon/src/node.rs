@@ -33,6 +33,19 @@ pub fn read_number(path: &Path) -> Result<i64, String> {
         .map_err(|_| format!("{}: not a number", path.display()))
 }
 
+/// Read the leading number of a node.
+///
+/// The GED nodes answer with a number followed by driver bookkeeping
+/// (`51 43436548023389:pid:1426 ori:51 value:51 ...`), so only the first
+/// token is the value.
+pub fn read_first_number(path: &Path) -> Result<i64, String> {
+    let text = read(path)?;
+    text.split_whitespace()
+        .next()
+        .and_then(|token| token.parse().ok())
+        .ok_or_else(|| format!("{}: no leading number", path.display()))
+}
+
 #[cfg(test)]
 mod tests {
     #[test]
@@ -44,6 +57,20 @@ mod tests {
         let readback = super::write(&node, "1000000\n").unwrap();
         assert_eq!(readback, "1000000");
         assert_eq!(super::read_number(&node).unwrap(), 1_000_000);
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn the_leading_number_of_a_driver_line_is_read() {
+        let dir = std::env::temp_dir().join(format!("dash-ged-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let node = dir.join("custom_boost_gpu_freq");
+        std::fs::write(
+            &node,
+            "51 43436548023389:pid:1426 ori:51 value:51 user_id:2\n",
+        )
+        .unwrap();
+        assert_eq!(super::read_first_number(&node).unwrap(), 51);
         std::fs::remove_dir_all(&dir).ok();
     }
 
