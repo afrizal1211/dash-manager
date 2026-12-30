@@ -70,6 +70,26 @@ class ZramScreen extends StatelessWidget {
                 onApply: controller.setZram,
               ),
             ),
+            const SizedBox(height: 12),
+            SurfaceCard(
+              title: 'Housekeeping',
+              subtitle: 'Compaction only repacks stored pages; no data is lost',
+              child: Align(
+                alignment: Alignment.centerLeft,
+                child: OutlinedButton.icon(
+                  onPressed:
+                      controller.busy || !controller.zramCompactionSupported
+                      ? null
+                      : () => controller.compactZram(),
+                  icon: const Icon(Icons.compress),
+                  label: Text(
+                    controller.zramCompactionSupported
+                        ? 'Compact ZRAM'
+                        : 'Compaction unsupported',
+                  ),
+                ),
+              ),
+            ),
           ],
         );
       },

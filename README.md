@@ -39,10 +39,19 @@ installed and shows a connection error once the daemon is gone.
 - **CPU**: policy7 governor and frequency range, validated against the live
   OPP table.
 - **Display**: backlight level 1..255 mapped onto the panel raw scale (0..16383).
-- **Memory**: kernel swappiness 0..200; ZRAM size/algorithm are read-only.
+- **Memory**: kernel swappiness 0..200; ZRAM size/algorithm, ZRAM compaction,
+  and the memory (DDR) DVFS floor/ceiling from the published kernel steps.
+- **Refresh**: the panel's preferred rate at the native canvas, through the
+  display service; the ROM keeps deciding until one is set.
+- **System Colors**: Material You seed colour, style and contrast. The daemon
+  validates and builds the setting; the app writes it as the logged-in user.
 - **FPSGO**: MediaTek frame scheduler switch.
-- **Per-app**: GPU, CPU policy7, brightness and swappiness per foreground
-  package. Profiles are stored in `/data/adb/dash-manager/app-profiles.json`
+- **Reassert**: every owned override is saved to
+  `/data/adb/dash-manager/owned.json` and re-applied on daemon start and when
+  the screen comes back, so a reboot or a vendor reset does not silently drop
+  a limit.
+- **Per-app**: GPU, CPU policy7, brightness, swappiness, ZRAM, memory DVFS and
+  refresh rate per foreground package. Profiles are stored in `/data/adb/dash-manager/app-profiles.json`
   (atomic save). When an app leaves, every control it owned is restored to
   the value the device held before. Global writes to controls owned by an
   active profile are refused.
@@ -53,12 +62,20 @@ One request per line, one answer per line over `@dash-manager-dashd`:
 
 ```text
 GET settings | cpu | memory | status | app.profiles | daemon
+GET gpu | charging | touch | display | display.studio | resolution | zram
+GET system.colors | diagnostics
 SET brightness <1..255> | swappiness <0..200> | gpu.profile <0..3>
 SET gpu.range <minHz> <maxHz> | cpu.range <policy> <minKHz> <maxKHz>
 SET cpu.governor <policy> <governor> | fpsgo <0|1>
+SET charging.profile <0|25|33|65|85|90> | bypass <0|1> <threshold>
+SET touch.profile <120|240> | display.color <mode> | display.temp <mode>
+SET memory.dvfs <minHz> <maxHz> | refresh <hz> | zram <MiB> <algorithm>
+SET system.colors wallpaper | <seedHex> <styleIndex>
+SET system.contrast <-1..1>
 SET app.profile {"package":"...","profile":{...}}
 ACTION app.foreground <package> | app.leave | app.clear <package>
-ACTION release.all | selftest
+ACTION release.all | selftest | zram.compact | resolution.reset
+ACTION refresh.reset | diagnostics.clear
 ```
 
 Answers are `OK <json>` or `ERR <message>`.

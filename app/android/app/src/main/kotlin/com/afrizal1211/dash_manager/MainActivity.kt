@@ -34,6 +34,33 @@ class MainActivity : FlutterActivity() {
                 }
             }
 
+        MethodChannel(messenger, "dash_manager/colors")
+            .setMethodCallHandler { call, result ->
+                when (call.method) {
+                    "read" -> result.success(SystemColorsChannel.read(this))
+                    "write" -> {
+                        val setting = call.argument<String>("setting")
+                        val value = call.argument<String>("value")
+                        if (setting == null) {
+                            result.error("bad-argument", "write needs a setting", null)
+                        } else {
+                            val written = try {
+                                SystemColorsChannel.write(this, setting, value)
+                            } catch (error: SecurityException) {
+                                result.error(
+                                    "denied",
+                                    "WRITE_SECURE_SETTINGS is not granted to this app",
+                                    null,
+                                )
+                                return@setMethodCallHandler
+                            }
+                            result.success(written)
+                        }
+                    }
+                    else -> result.notImplemented()
+                }
+            }
+
         MethodChannel(messenger, "dash_manager/apps")
             .setMethodCallHandler { call, result ->
                 when (call.method) {

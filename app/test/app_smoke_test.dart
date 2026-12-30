@@ -62,6 +62,8 @@ Map<String, dynamic> _memory() => {
   'zramSize': 12884901888,
   'zramAlgorithm': 'lz4',
   'zramAlgorithms': ['lzo', 'lz4', 'zstd'],
+  'dvfsSteps': [9594000000, 6370000000, 2067000000, 754000000],
+  'dvfs': [754000000, 9594000000],
 };
 
 Map<String, dynamic> _ufs() => {
@@ -77,6 +79,10 @@ Map<String, dynamic> _charging() => {
   'capacity': 72,
   'bypassSupported': true,
   'bypassActive': false,
+  'currentUA': -150000,
+  'voltageUV': 4429000,
+  'status': 'Charging',
+  'temperatureC': 32.5,
 };
 
 Map<String, dynamic> _gpuDetail() => {
@@ -115,6 +121,26 @@ Map<String, dynamic> _resolution() => {
   'density': 520,
   'overridden': false,
   'peakHzX10': 1200,
+  'rates': [30, 60, 90, 120],
+  'refresh': 120,
+};
+
+Map<String, dynamic> _systemColors() => {
+  'supported': true,
+  'seed': 0x6750a4,
+  'source': 'home_wallpaper',
+  'style': 'TONAL_SPOT',
+  'styles': [
+    'TONAL_SPOT',
+    'VIBRANT',
+    'EXPRESSIVE',
+    'SPRITZ',
+    'RAINBOW',
+    'FRUIT_SALAD',
+    'MONOCHROMATIC',
+  ],
+  'contrast': 0.0,
+  'raw': '{}',
 };
 
 Map<String, dynamic> _diagnostics() => {
@@ -140,6 +166,7 @@ Map<String, dynamic> _zram() => {
   'swapActive': true,
   'usedMB': 512,
   'swappiness': 100,
+  'compactionSupported': true,
 };
 
 void mockDaemon({
@@ -160,6 +187,7 @@ void mockDaemon({
     'GET display.studio': 'OK ${jsonEncode(_displayStudio())}',
     'GET resolution': 'OK ${jsonEncode(_resolution())}',
     'GET zram': 'OK ${jsonEncode(_zram())}',
+    'GET system.colors': 'OK ${jsonEncode(_systemColors())}',
     'GET diagnostics': 'OK ${jsonEncode(_diagnostics())}',
     'ACTION diagnostics.clear': 'OK {"cleared": true}',
   };
@@ -432,8 +460,121 @@ void main() {
     await tester.tap(find.text('Pause above threshold'));
     await tester.pumpAndSettle();
     expect(sent, contains('SET bypass 1 80'));
+    final flow = find.text('Battery flow');
+    await tester.scrollUntilVisible(
+      flow,
+      200,
+      scrollable: find.byType(Scrollable).first,
+    );
+    expect(flow, findsOneWidget);
+    expect(find.text('Charging'), findsOneWidget);
+    expect(find.text('-150 mA'), findsOneWidget);
     controller.dispose();
   });
+
+  testWidgets('the System Colors screen plans a palette and stores it', (
+    tester,
+  ) async {
+    final sent = <String>[];
+    final written = <String?>[];
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(const MethodChannel('dash_manager/colors'), (
+          call,
+        ) async {
+          if (call.method == 'write') {
+            written.add(call.arguments['value'] as String?);
+            return true;
+          }
+          return null;
+        });
+    mockDaemon(
+      sent: sent,
+      override: (line) => line.startsWith('SET system.colors')
+          ? 'OK ${jsonEncode({
+              'value': jsonEncode({'seed': 1}),
+              'seed': 6750372,
+              'source': 'preset',
+              'style': 'TONAL_SPOT',
+            })}'
+          : 'ERR unexpected $line',
+    );
+    final controller = makeController();
+    await pumpApp(tester, controller);
+
+    final tile = find.widgetWithText(ListTile, 'System Colors');
+    await tester.scrollUntilVisible(
+      tile,
+      200,
+      scrollable: find.byType(Scrollable).first,
+    );
+    await tester.ensureVisible(tile);
+    await tester.pumpAndSettle();
+    await tester.tap(tile);
+    await tester.pumpAndSettle();
+    final chip = find.text('Ocean');
+    await tester.ensureVisible(chip);
+    await tester.pumpAndSettle();
+    await tester.tap(chip);
+    await tester.pumpAndSettle();
+    expect(sent, contains('SET system.colors 61a4 0'));
+    expect(written, isNotEmpty);
+    controller.dispose();
+  });
+
+  testWidgets(
+    'the ZRAM screen compacts and the resolution screen sets a rate',
+    (tester) async {
+      final sent = <String>[];
+      mockDaemon(sent: sent);
+      final controller = makeController();
+      await pumpApp(tester, controller);
+
+      final zramTile = find.widgetWithText(ListTile, 'ZRAM');
+      await tester.scrollUntilVisible(
+        zramTile,
+        200,
+        scrollable: find.byType(Scrollable).first,
+      );
+      await tester.ensureVisible(zramTile);
+      await tester.pumpAndSettle();
+      await tester.tap(zramTile);
+      await tester.pumpAndSettle();
+      final compact = find.text('Compact ZRAM');
+      await tester.scrollUntilVisible(
+        compact,
+        200,
+        scrollable: find.byType(Scrollable).first,
+      );
+      await tester.tap(compact);
+      await tester.pumpAndSettle();
+      expect(sent, contains('ACTION zram.compact'));
+      await tester.pageBack();
+      await tester.pumpAndSettle();
+
+      final resolutionTile = find.widgetWithText(ListTile, 'Resolution');
+      await tester.scrollUntilVisible(
+        resolutionTile,
+        200,
+        scrollable: find.byType(Scrollable).first,
+      );
+      await tester.ensureVisible(resolutionTile);
+      await tester.pumpAndSettle();
+      await tester.tap(resolutionTile);
+      await tester.pumpAndSettle();
+      final rate = find.widgetWithText(ChoiceChip, '90 Hz');
+      await tester.scrollUntilVisible(
+        rate,
+        200,
+        scrollable: find.byType(Scrollable).first,
+      );
+      await tester.ensureVisible(rate);
+      await tester.pumpAndSettle();
+      await tester.tap(rate);
+      await tester.pumpAndSettle();
+      expect(sent, contains('SET refresh 90'));
+      controller.dispose();
+    },
+  );
 
   test('a profile carries charging and bypass settings', () {
     final data = AppProfileData.fromJson({

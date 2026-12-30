@@ -79,10 +79,24 @@ fn serve() -> Result<(), String> {
         .map_err(|error| format!("socket address: {error}"))?;
     let listener = UnixListener::bind_addr(&address)
         .map_err(|error| format!("bind @{}: {error}", protocol::SOCKET_NAME))?;
+    // Re-apply what the previous daemon owned before serving anyone. A
+    // reboot or a vendor reset drops the overrides while the daemon is down,
+    // and the stored table is the only record of what should be back.
+    for error in service::resume() {
+        eprintln!("dashd: resume: {error}");
+    }
     std::thread::spawn(|| {
+        let mut screen_was_on = true;
         loop {
             std::thread::sleep(std::time::Duration::from_secs(2));
             service::maintain_bypass();
+            // A display off/on cycle can reset GPU, CPU and memory limits.
+            // Re-drive them once when the screen comes back, not every tick.
+            let screen_on = screen_is_on();
+            if screen_on && !screen_was_on {
+                service::reassert();
+            }
+            screen_was_on = screen_on;
         }
     });
     for stream in listener.incoming() {
@@ -98,6 +112,55 @@ fn serve() -> Result<(), String> {
         }
     }
     Ok(())
+}
+
+/// Whether the panel is lit.
+///
+/// On Dash the panel backlight is exposed as `mi_display/disp-DSI-0/backlight`
+/// and drops to 0 while the screen is off; `/sys/class/backlight` is empty and
+/// `DPEdrv/power` does not exist, so those two are kept only as fallbacks for
+/// other layouts. Every source is a plain sysfs read, cheap enough to poll
+/// every two seconds. When no node answers, the answer is "on", which never
+/// triggers a needless reassert.
+fn screen_is_on() -> bool {
+    let backlight_level = [
+        "/sys/class/mi_display/disp-DSI-0/backlight",
+        "/sys/class/mi_display/disp-DSI-0/brightness_clone",
+    ]
+    .iter()
+    .find_map(|path| std::fs::read_to_string(path).ok())
+    .and_then(|raw| raw.trim().parse::<i64>().ok());
+    let bl_power = std::fs::read_dir("/sys/class/backlight")
+        .ok()
+        .and_then(|entries| {
+            entries
+                .filter_map(Result::ok)
+                .find_map(|entry| std::fs::read_to_string(entry.path().join("bl_power")).ok())
+        })
+        .and_then(|raw| raw.trim().parse::<i32>().ok());
+    let dp_power = std::fs::read_to_string("/sys/class/display/DPEdrv/power").ok();
+    screen_state(backlight_level, bl_power, dp_power.as_deref())
+}
+
+/// What the screen state is from the nodes that answered.
+///
+/// A non-zero panel backlight is the direct answer; `bl_power` is `0` while
+/// the panel is on; the display driver's `power` text is the last resort.
+fn screen_state(
+    backlight_level: Option<i64>,
+    bl_power: Option<i32>,
+    dp_power: Option<&str>,
+) -> bool {
+    if let Some(level) = backlight_level {
+        return level > 0;
+    }
+    if let Some(power) = bl_power {
+        return power == 0;
+    }
+    match dp_power {
+        Some(text) => !matches!(text.trim(), "0" | "off" | "OFF"),
+        None => true,
+    }
 }
 
 fn serve_client(stream: UnixStream) -> Result<(), String> {
@@ -159,4 +222,22 @@ fn allowed_uid() -> Result<u32, String> {
         .trim()
         .parse()
         .map_err(|_| format!("{APP_UID_FILE} is not a numeric uid"))
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn the_panel_backlight_is_the_authority_for_screen_state() {
+        // Dash: the draw node reads 0 while the screen is off, non-zero awake.
+        assert!(super::screen_state(Some(631), None, None));
+        assert!(!super::screen_state(Some(0), None, None));
+        // A stopped backlight class node is the next fallback.
+        assert!(super::screen_state(None, Some(0), None));
+        assert!(!super::screen_state(None, Some(4), None));
+        // Driver text is the last resort.
+        assert!(super::screen_state(None, None, Some("1")));
+        assert!(!super::screen_state(None, None, Some("off")));
+        // Nothing answers: assume lit, never a needless reassert.
+        assert!(super::screen_state(None, None, None));
+    }
 }

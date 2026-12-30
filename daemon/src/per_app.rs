@@ -14,7 +14,7 @@ use std::collections::BTreeMap;
 ///
 /// The CPU knobs carry the policy they act on, so each of the three clusters
 /// is owned and restored separately.
-#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 pub enum Control {
     Gpu,
     GpuRange,
@@ -37,6 +37,8 @@ pub enum Control {
     DisplayExpert,
     Resolution,
     Zram,
+    MemoryDvfs,
+    Refresh,
 }
 
 impl Control {
@@ -64,12 +66,14 @@ impl Control {
             Self::DisplayExpert => "displayExpert".into(),
             Self::Resolution => "resolution".into(),
             Self::Zram => "zram".into(),
+            Self::MemoryDvfs => "memoryDvfs".into(),
+            Self::Refresh => "refresh".into(),
         }
     }
 }
 
 /// Control targets in the units the app speaks.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Target {
     Gpu(u8),
     GpuRange {
@@ -115,6 +119,11 @@ pub enum Target {
         mb: i32,
         algorithm: String,
     },
+    MemoryDvfs {
+        min_hz: u64,
+        max_hz: u64,
+    },
+    Refresh(i32),
 }
 
 impl Target {
@@ -153,6 +162,8 @@ impl Target {
                 density,
             } => json!({"width": width, "height": height, "density": density}),
             Self::Zram { mb, algorithm } => json!({"sizeMB": mb, "algorithm": algorithm}),
+            Self::MemoryDvfs { min_hz, max_hz } => json!({"minHz": min_hz, "maxHz": max_hz}),
+            Self::Refresh(hz) => json!({"hz": hz}),
         }
     }
 }
@@ -222,6 +233,12 @@ pub struct Profile {
     pub resolution: Option<ResolutionSetting>,
     #[serde(default)]
     pub zram: Option<ZramSetting>,
+    /// Memory DVFS window in hertz.
+    #[serde(default)]
+    pub memory_dvfs: Option<[u64; 2]>,
+    /// Panel refresh rate in hertz.
+    #[serde(default)]
+    pub refresh: Option<i32>,
 }
 
 /// Expert calibration inside a profile.
@@ -387,6 +404,18 @@ impl Profile {
                 },
             ));
         }
+        if let Some([min, max]) = self.memory_dvfs {
+            controls.push((
+                Control::MemoryDvfs,
+                Target::MemoryDvfs {
+                    min_hz: min,
+                    max_hz: max,
+                },
+            ));
+        }
+        if let Some(hz) = self.refresh {
+            controls.push((Control::Refresh, Target::Refresh(hz)));
+        }
         controls
     }
 
@@ -538,6 +567,13 @@ impl Profile {
                         "ZRAM {mb} MiB with {algorithm} is not a 128 MiB step of a known algorithm"
                     ));
                 }
+                (Control::MemoryDvfs, Target::MemoryDvfs { min_hz, max_hz })
+                    if min_hz <= max_hz && max_hz > 0 => {}
+                (Control::MemoryDvfs, _) => {
+                    return Err("memory DVFS minimum is above maximum".into());
+                }
+                (Control::Refresh, Target::Refresh(hz)) if (10..=240).contains(&hz) => {}
+                (Control::Refresh, _) => return Err("refresh rate is outside 10..=240".into()),
                 _ => return Err("unsupported control".into()),
             }
         }

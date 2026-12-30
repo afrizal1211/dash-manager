@@ -63,6 +63,13 @@ else
     ui_print "! Could not resolve app UID; service.sh will retry after boot"
 fi
 
+# System Colors stores a secure setting as the app's own user, which needs
+# WRITE_SECURE_SETTINGS. A signature permission cannot be declared, so it is
+# granted here as root; without it the screen reports the denial.
+if ! pm grant com.afrizal1211.dashmanager android.permission.WRITE_SECURE_SETTINGS 2>/dev/null; then
+    ui_print "! Could not grant WRITE_SECURE_SETTINGS; System Colors will be read-only"
+fi
+
 ui_print "- Device: $DASH_PRODUCT"
 ui_print "- Daemon installed: bin/dashd"
 ui_print "- Enable the Dash Manager accessibility service for per-app profiles."

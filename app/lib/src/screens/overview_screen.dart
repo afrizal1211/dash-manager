@@ -8,6 +8,7 @@ import 'diagnostics_screen.dart';
 import 'display_studio_screen.dart';
 import 'resolution_screen.dart';
 import 'touch_screen.dart';
+import 'system_colors_screen.dart';
 import 'zram_screen.dart';
 
 class OverviewScreen extends StatelessWidget {
@@ -139,6 +140,12 @@ class OverviewScreen extends StatelessWidget {
                       'ZRAM',
                       'Compressed swap',
                       const ZramScreen(),
+                    ),
+                    (
+                      Icons.palette_outlined,
+                      'System Colors',
+                      'Material You palette',
+                      const SystemColorsScreen(),
                     ),
                     (
                       Icons.monitor_heart_outlined,

@@ -11,6 +11,7 @@ import 'dart:convert';
 import 'package:flutter/foundation.dart';
 
 import 'daemon_client.dart';
+import 'system_colors_writer.dart';
 
 /// Bypass charging inside a stored profile.
 @immutable
@@ -136,6 +137,8 @@ class AppProfileData {
     this.displayExpert,
     this.resolution,
     this.zram,
+    this.memoryDvfs,
+    this.refresh,
   });
 
   final bool enabled;
@@ -161,6 +164,12 @@ class AppProfileData {
   final ExpertData? displayExpert;
   final ResolutionData? resolution;
   final ZramData? zram;
+
+  /// Memory DVFS window in hertz.
+  final List<int>? memoryDvfs;
+
+  /// Panel refresh rate in hertz.
+  final int? refresh;
 
   factory AppProfileData.fromJson(Map<String, dynamic> json) {
     return AppProfileData(
@@ -204,6 +213,10 @@ class AppProfileData {
       zram: (json['zram'] as Map<String, dynamic>?) != null
           ? ZramData.fromJson(json['zram'] as Map<String, dynamic>)
           : null,
+      memoryDvfs: (json['memory_dvfs'] as List?)
+          ?.map((value) => (value as num).toInt())
+          .toList(),
+      refresh: (json['refresh'] as num?)?.toInt(),
     );
   }
 
@@ -233,6 +246,8 @@ class AppProfileData {
     if (displayExpert != null) map['display_expert'] = displayExpert!.toJson();
     if (resolution != null) map['resolution'] = resolution!.toJson();
     if (zram != null) map['zram'] = zram!.toJson();
+    if (memoryDvfs != null) map['memory_dvfs'] = memoryDvfs;
+    if (refresh != null) map['refresh'] = refresh;
     return map;
   }
 
@@ -256,7 +271,9 @@ class AppProfileData {
       dolby == null &&
       displayExpert == null &&
       resolution == null &&
-      zram == null;
+      zram == null &&
+      memoryDvfs == null &&
+      refresh == null;
 }
 
 /// The cpufreq policy groups that lose their directory when every member is
@@ -280,9 +297,13 @@ bool canTakeCoreOffline(List<int> online, int core) {
 
 /// Shared state for all screens.
 class DashController extends ChangeNotifier {
-  DashController(this.client);
+  DashController(this.client, {SystemColorsWriter? colors})
+    : colors = colors ?? SystemColorsWriter();
 
   final DaemonClient client;
+
+  /// The per-user palette writer; the daemon builds the value, this stores it.
+  final SystemColorsWriter colors;
 
   Map<String, dynamic> settings = const {};
   Map<String, dynamic> cpu = const {};
@@ -314,6 +335,45 @@ class DashController extends ChangeNotifier {
 
   /// The live fast-charge current cap in microamps, when published.
   int? get fccUA => (chargingDetail['fccUA'] as num?)?.toInt();
+
+  /// Battery current in microamps, positive while charging.
+  int? get batteryCurrentUA => (chargingDetail['currentUA'] as num?)?.toInt();
+
+  /// Battery terminal voltage in microvolts.
+  int? get batteryVoltageUV => (chargingDetail['voltageUV'] as num?)?.toInt();
+
+  /// The battery driver's charging state (`Charging`, `Discharging`, ...).
+  String? get batteryStatus => chargingDetail['status'] as String?;
+
+  /// Battery temperature in degrees Celsius.
+  double? get batteryTemperatureC =>
+      (chargingDetail['temperatureC'] as num?)?.toDouble();
+
+  /// The memory DVFS steps in hertz, highest first.
+  List<int> get memoryDvfsSteps =>
+      (memory['dvfsSteps'] as List?)
+          ?.map((value) => (value as num).toInt())
+          .toList() ??
+      const [];
+
+  /// The live memory DVFS window in hertz, or null when unsupported.
+  List<int>? get memoryDvfs {
+    final pair = memory['dvfs'] as List?;
+    if (pair == null || pair.length != 2) return null;
+    return pair.map((value) => (value as num).toInt()).toList();
+  }
+
+  /// The refresh rates the panel advertises.
+  List<int> get refreshRates =>
+      (resolutionDetail['rates'] as List?)
+          ?.map((value) => (value as num).toInt())
+          .toList() ??
+      const [];
+
+  /// The user's preferred refresh rate, or null when the ROM decides.
+  int? get preferredRefresh => (resolutionDetail['refresh'] as num?)?.toInt();
+
+  bool get zramCompactionSupported => zramDetail['compactionSupported'] == true;
 
   /// The active charging tier, or null when the ROM's ceiling is restored.
   int? get chargingProfile =>
@@ -385,6 +445,9 @@ class DashController extends ChangeNotifier {
   Map<String, dynamic> displayStudio = const {};
   Map<String, dynamic> resolutionDetail = const {};
   Map<String, dynamic> zramDetail = const {};
+
+  /// The Material You palette as the daemon sees it.
+  Map<String, dynamic> systemColors = const {};
   Map<String, dynamic> diagnosticsDetail = const {};
 
   /// The GPU governors the Mali driver publishes.
@@ -408,6 +471,7 @@ class DashController extends ChangeNotifier {
       client.request('GET', 'display.studio'),
       client.request('GET', 'resolution'),
       client.request('GET', 'zram'),
+      client.request('GET', 'system.colors'),
     ]);
     for (final result in results) {
       if (result case DaemonError(:final message)) {
@@ -439,6 +503,8 @@ class DashController extends ChangeNotifier {
         (results[9] as DaemonOk).value as Map<String, dynamic>? ?? const {};
     zramDetail =
         (results[10] as DaemonOk).value as Map<String, dynamic>? ?? const {};
+    systemColors =
+        (results[11] as DaemonOk).value as Map<String, dynamic>? ?? const {};
     connected = true;
     error = null;
     notifyListeners();
@@ -501,6 +567,65 @@ class DashController extends ChangeNotifier {
 
   Future<bool> setDisplayColor(int mode) => _send('SET', 'display.color $mode');
 
+  /// Follow the wallpaper palette again.
+  Future<bool> setSystemColorsWallpaper() => _writeSystemColors('wallpaper');
+
+  /// Pick a Material You seed colour (24-bit) and style index.
+  ///
+  /// The daemon validates the choice and returns the whole setting to store;
+  /// the app writes it because secure settings belong to this user.
+  Future<bool> setSystemColors(int seed, int style) =>
+      _writeSystemColors('${seed.toRadixString(16)} $style');
+
+  /// Set Android's contrast level, -1.0..=1.0.
+  Future<bool> setContrast(double level) =>
+      _writeSecure('system.contrast', 'contrast_level', '$level');
+
+  /// Ask the daemon for a palette plan, then store it as this user.
+  Future<bool> _writeSystemColors(String choice) => _writeSecure(
+    'system.colors',
+    'theme_customization_overlay_packages',
+    choice,
+  );
+
+  /// One daemon-built secure setting: the daemon validates and returns the
+  /// value, the app writes it, then the daemon's read is refreshed.
+  Future<bool> _writeSecure(
+    String target,
+    String setting,
+    String argument,
+  ) async {
+    busy = true;
+    notifyListeners();
+    try {
+      final answer = await client.request('SET', '$target $argument');
+      if (answer case DaemonError(:final message)) {
+        error = message;
+        notifyListeners();
+        return false;
+      }
+      final value = answer is DaemonOk
+          ? ((answer.value as Map<String, dynamic>?)?['value'] as String?)
+          : null;
+      if (value == null) {
+        error = 'the daemon returned no value for $setting';
+        notifyListeners();
+        return false;
+      }
+      if (!await colors.write(setting: setting, value: value)) {
+        error = 'the $setting setting was not stored';
+        notifyListeners();
+        return false;
+      }
+      error = null;
+      await refresh();
+      return true;
+    } finally {
+      busy = false;
+      notifyListeners();
+    }
+  }
+
   Future<bool> setDisplayTemp(int mode) => _send('SET', 'display.temp $mode');
 
   Future<bool> setDisplayToggle(String feature, bool enabled) =>
@@ -516,6 +641,15 @@ class DashController extends ChangeNotifier {
 
   Future<bool> setZram(int sizeMB, String algorithm) =>
       _send('SET', 'zram $sizeMB $algorithm');
+
+  Future<bool> compactZram() => _send('ACTION', 'zram.compact');
+
+  Future<bool> setMemoryDvfs(int minHz, int maxHz) =>
+      _send('SET', 'memory.dvfs $minHz $maxHz');
+
+  Future<bool> setRefresh(int hz) => _send('SET', 'refresh $hz');
+
+  Future<bool> resetRefresh() => _send('ACTION', 'refresh.reset');
 
   /// Diagnostics are read on demand; loading them refreshes nothing else.
   Future<void> loadDiagnostics() async {

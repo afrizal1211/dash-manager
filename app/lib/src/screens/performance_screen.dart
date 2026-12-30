@@ -88,6 +88,8 @@ class PerformanceScreen extends StatelessWidget {
               _CpuClusterCard(policy: policy, controller: controller),
             ],
             const SizedBox(height: 12),
+            _MemoryDvfsCard(controller: controller),
+            const SizedBox(height: 12),
             SurfaceCard(
               title: 'MediaTek FPSGO',
               subtitle: 'Frame-aware scheduler',
@@ -109,6 +111,62 @@ class PerformanceScreen extends StatelessWidget {
       },
     );
   }
+}
+
+/// The memory (DDR) DVFS window: the floor and ceiling of the memory clock.
+class _MemoryDvfsCard extends StatelessWidget {
+  const _MemoryDvfsCard({required this.controller});
+
+  final DashController controller;
+
+  @override
+  Widget build(BuildContext context) {
+    final steps = controller.memoryDvfsSteps;
+    final live = controller.memoryDvfs;
+    // The slider works in MHz; the steps are exact hertz values.
+    final lowest = (steps.isEmpty ? 0 : steps.last) ~/ 1_000_000;
+    final highest = (steps.isEmpty ? 0 : steps.first) ~/ 1_000_000;
+    final window = live == null
+        ? null
+        : [
+            (live[0] ~/ 1_000_000).clamp(lowest, highest),
+            (live[1] ~/ 1_000_000).clamp(lowest, highest),
+          ];
+    return SurfaceCard(
+      title: 'Memory DVFS',
+      subtitle: steps.isEmpty
+          ? 'The DDR controller is not published'
+          : 'Kernel steps: ${steps.length} · floor keeps latency down',
+      trailing: OwnedBadge(owned: controller.owns('memoryDvfs')),
+      child: window != null
+          ? _RangeControl(
+              label: 'Memory clock',
+              minValue: lowest,
+              maxValue: highest,
+              low: window[0],
+              high: window[1],
+              unit: 'MHz',
+              enabled: !controller.busy,
+              onChanged: (low, high) => controller.setMemoryDvfs(
+                _nearestStep(steps, low * 1_000_000),
+                _nearestStep(steps, high * 1_000_000),
+              ),
+            )
+          : Text(
+              'No memory DVFS controller',
+              style: Theme.of(context).textTheme.bodySmall,
+            ),
+    );
+  }
+}
+
+/// The published step closest to [hz].
+int _nearestStep(List<int> steps, int hz) {
+  var best = steps.first;
+  for (final step in steps) {
+    if ((step - hz).abs() < (best - hz).abs()) best = step;
+  }
+  return best;
 }
 
 /// Two bound sliders that always keep low <= high and commit on release.

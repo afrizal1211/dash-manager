@@ -7,7 +7,6 @@
 //! node is the same channel the stock ROM drives.
 
 use crate::dash;
-use crate::node;
 use std::io::Read;
 use std::path::Path;
 use std::sync::Mutex;
@@ -93,12 +92,26 @@ pub fn supported() -> bool {
     Path::new(dash::TOUCH_REPORT_RATE).exists()
 }
 
+/// Why 480 Hz is refused: the node would silently clamp it to 240.
+pub fn unsupported_480() -> String {
+    format!(
+        "touch rate 480 Hz is not supported: the panel tops out at {} Hz",
+        RATES.iter().max().unwrap_or(&240)
+    )
+}
+
 /// Apply one rate, verified against the node.
 ///
 /// The node clamps silently, so a readback that differs from the request is
 /// an error and not a success: the app must never claim 480 Hz on a panel
 /// that cannot deliver it.
 pub fn apply(hz: i32) -> Result<i32, String> {
+    // A rate the panel cannot deliver is refused with its own name instead of
+    // a generic list, because 480 Hz is the one people ask for and the node
+    // would silently clamp it to 240.
+    if hz == 480 {
+        return Err(unsupported_480());
+    }
     if !RATES.contains(&hz) {
         return Err(format!("touch rate {hz} is not one of {RATES:?}"));
     }
@@ -111,7 +124,16 @@ pub fn apply(hz: i32) -> Result<i32, String> {
     let _guard = NODE
         .lock()
         .map_err(|_| "touch node lock poisoned".to_string())?;
-    node::write(path, &format!("{hz}\n"))?;
+    // Write directly instead of through node::write: its readback uses
+    // fs::read_to_string, whose first read goes into a 32-byte stack probe,
+    // while the driver ignores the requested count and copies its whole
+    // 64-byte line into the buffer, smashing the stack and killing the
+    // daemon. The readback below uses a fixed 256-byte buffer.
+    std::fs::OpenOptions::new()
+        .write(true)
+        .open(path)
+        .and_then(|mut file| std::io::Write::write_all(&mut file, format!("{hz}\n").as_bytes()))
+        .map_err(|error| format!("{}: {error}", path.display()))?;
     // The output is produced per read, so a read that lands during the
     // change can be partial. The rate is read a few times instead of being
     // judged on the first read.
@@ -140,5 +162,12 @@ mod tests {
         assert!(super::RATES.contains(&240));
         assert!(super::apply(480).is_err());
         assert!(super::apply(0).is_err());
+    }
+
+    #[test]
+    fn the_unsupported_480_is_named_with_the_real_ceiling() {
+        let error = super::apply(480).unwrap_err();
+        assert!(error.contains("480 Hz is not supported"));
+        assert!(error.contains("240 Hz"));
     }
 }

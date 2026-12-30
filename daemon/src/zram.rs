@@ -132,6 +132,37 @@ pub fn apply(mb: i32, algorithm: &str) -> Result<Value, String> {
     }))
 }
 
+/// Whether this kernel publishes ZRAM idle-page compaction.
+pub fn compaction_supported() -> bool {
+    Path::new(&format!("{}/compact", dash::ZRAM)).exists()
+}
+
+/// Ask ZRAM to compact: drop idle pages that compressing left behind.
+///
+/// This never drops data: a compacted page is still swapped out, only its
+/// stored bytes shrink. The kernel takes no argument, so a successful write
+/// is the whole answer.
+pub fn compact() -> Result<Value, String> {
+    if !compaction_supported() {
+        return Err("this kernel publishes no ZRAM compaction".into());
+    }
+    let before = mm_stat().unwrap_or((0, 0, 0));
+    // The compact node is write-only: the usual write-then-read-back helper
+    // cannot be used, because there is nothing to read.
+    std::fs::OpenOptions::new()
+        .write(true)
+        .open(format!("{}/compact", dash::ZRAM))
+        .and_then(|mut file| std::io::Write::write_all(&mut file, b"1"))
+        .map_err(|error| format!("zram compact: {error}"))?;
+    let after = mm_stat().unwrap_or((0, 0, 0));
+    Ok(json!({
+        "origMB": after.0,
+        "comprMB": after.1,
+        "usedMB": after.2,
+        "freedMB": before.2.saturating_sub(after.2),
+    }))
+}
+
 /// What ZRAM reports right now.
 pub fn status() -> Value {
     let (algorithms, active) = algorithms().unwrap_or_default();
@@ -141,6 +172,7 @@ pub fn status() -> Value {
         "algorithms": algorithms,
         "algorithm": active,
         "swapActive": swap_active(),
+        "compactionSupported": compaction_supported(),
         "origMB": orig,
         "comprMB": compr,
         "usedMB": used,

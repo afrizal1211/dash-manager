@@ -162,6 +162,113 @@ pub fn reset() -> Result<Canvas, String> {
     Ok(live)
 }
 
+/// The refresh rates Dash's panel advertises, as the display service lists
+/// them. Anything the ROM does not publish is refused.
+pub fn refresh_rates() -> Vec<i32> {
+    // The panel's modes are 30, 60, 90 and 120 Hz. The display service is
+    // asked for its own list first so a ROM that publishes fewer modes is
+    // respected.
+    let mut rates: Vec<i32> = dumpsys_modes();
+    if rates.is_empty() {
+        rates = vec![30, 60, 90, 120];
+    }
+    rates.sort_unstable();
+    rates.dedup();
+    rates
+}
+
+fn dumpsys_modes() -> Vec<i32> {
+    let output = Command::new("/system/bin/dumpsys")
+        .arg("display")
+        .stdin(Stdio::null())
+        .output();
+    let Ok(output) = output else {
+        return Vec::new();
+    };
+    parse_modes(&String::from_utf8_lossy(&output.stdout))
+}
+
+/// The distinct rates in a `dumpsys display` dump, sorted.
+///
+/// Each mode prints its own `peakRefreshRate=`, so the dump is split on that
+/// key and the number after each one is the mode's rate.
+fn parse_modes(text: &str) -> Vec<i32> {
+    let mut rates = Vec::new();
+    for chunk in text.split("peakRefreshRate=").skip(1) {
+        let number: String = chunk
+            .chars()
+            .take_while(|c| c.is_ascii_digit() || *c == '.')
+            .collect();
+        if let Ok(hz) = number.parse::<f64>() {
+            let rounded = hz.round() as i32;
+            if rounded > 0 && !rates.contains(&rounded) {
+                rates.push(rounded);
+            }
+        }
+    }
+    rates.sort_unstable();
+    rates
+}
+
+/// The user's preferred display mode, or `None` when they set none.
+pub fn preferred_refresh() -> Option<i32> {
+    let text = display_command(&["get-user-preferred-display-mode", "0"]).ok()?;
+    let after = text.rsplit_once(':')?.1.trim();
+    let rate = after.split_whitespace().last()?;
+    rate.parse::<f64>().ok().map(|hz| hz.round() as i32)
+}
+
+/// Ask the display service for one refresh rate at the native canvas.
+///
+/// The mode is chosen by `(width, height, rate)`, so the panel must be at its
+/// native size: a mode with the wrong dimensions would change the canvas too.
+/// The service is the writer, and the answer is read back from it.
+pub fn apply_refresh(hz: i32) -> Result<i32, String> {
+    if !refresh_rates().contains(&hz) {
+        return Err(format!("refresh {hz} is not one of {:?}", refresh_rates()));
+    }
+    let canvas = live()?;
+    if canvas.width != NATIVE.width || canvas.height != NATIVE.height {
+        return Err(format!(
+            "refresh needs the native canvas {}x{}, live {}x{}",
+            NATIVE.width, NATIVE.height, canvas.width, canvas.height
+        ));
+    }
+    let rate = hz.to_string() + ".0";
+    let size = NATIVE.width.to_string();
+    let height = NATIVE.height.to_string();
+    display_command(&["set-user-preferred-display-mode", &size, &height, &rate])?;
+    let live = preferred_refresh();
+    if live != Some(hz) {
+        return Err(format!("refresh: asked {hz}, live {live:?}"));
+    }
+    Ok(hz)
+}
+
+/// Give the refresh choice back to the ROM.
+pub fn reset_refresh() -> Result<(), String> {
+    display_command(&["clear-user-preferred-display-mode", "0"])?;
+    Ok(())
+}
+
+fn display_command(args: &[&str]) -> Result<String, String> {
+    let output = Command::new("/system/bin/cmd")
+        .arg("display")
+        .args(args)
+        .stdin(Stdio::null())
+        .output()
+        .map_err(|error| format!("cmd display {}: {error}", args.join(" ")))?;
+    if output.status.success() {
+        Ok(String::from_utf8_lossy(&output.stdout).trim().to_string())
+    } else {
+        Err(format!(
+            "cmd display {} failed: {}",
+            args.join(" "),
+            String::from_utf8_lossy(&output.stderr).trim()
+        ))
+    }
+}
+
 /// The selected panel refresh rate, when the ROM publishes one.
 pub fn refresh_hz_x10() -> Option<i64> {
     let rated = std::fs::read_to_string("/sys/class/display/DPEdrv/peak_refresh_rate")
@@ -218,6 +325,17 @@ mod tests {
         assert_eq!(target_density(1080, 0), 439);
         assert_eq!(target_density(960, 0), 390);
         assert_eq!(target_density(1080, 440), 440);
+    }
+
+    #[test]
+    fn the_panel_rates_are_read_from_the_display_dump() {
+        let dump = "DisplayDeviceInfo...}\n  mode: id=1, 1280x2772, peakRefreshRate=120.0\n\
+             mode: id=2, 1280x2772, peakRefreshRate=90.00001\n\
+             mode: id=3, 1280x2772, peakRefreshRate=60.0\n\
+             mode: id=4, 1280x2772, peakRefreshRate=30.0\n\
+             mode: id=5, 1280x2772, peakRefreshRate=120.0";
+        assert_eq!(super::parse_modes(dump), vec![30, 60, 90, 120]);
+        assert!(super::parse_modes("no modes here").is_empty());
     }
 
     #[test]

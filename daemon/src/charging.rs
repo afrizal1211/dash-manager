@@ -101,6 +101,28 @@ pub fn fcc_ua() -> Result<i64, String> {
     )
 }
 
+/// Battery current in microamps: positive while charging, negative while
+/// draining. The sign convention is the battery driver's.
+pub fn current_ua() -> Option<i64> {
+    node::read_number(Path::new("/sys/class/power_supply/battery/current_now")).ok()
+}
+
+/// Battery terminal voltage in microvolts.
+pub fn voltage_uv() -> Option<i64> {
+    node::read_number(Path::new("/sys/class/power_supply/battery/voltage_now")).ok()
+}
+
+/// Charging state as the battery driver words it (`Charging`, `Discharging`,
+/// `Full`, `Not charging`).
+pub fn status() -> Option<String> {
+    node::read(Path::new("/sys/class/power_supply/battery/status")).ok()
+}
+
+/// Battery temperature in tenths of a degree Celsius.
+pub fn temperature_tenths() -> Option<i64> {
+    node::read_number(Path::new("/sys/class/power_supply/battery/temp")).ok()
+}
+
 /// The battery level, 0..=100.
 pub fn capacity() -> Result<i32, String> {
     let value = node::read_number(Path::new(CAPACITY_PATH))?;

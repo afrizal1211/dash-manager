@@ -102,6 +102,53 @@ class ResolutionScreen extends StatelessWidget {
               ),
             ),
             const SizedBox(height: 12),
+            SurfaceCard(
+              title: 'Refresh rate',
+              subtitle:
+                  'Needs the native canvas; the display service applies it',
+              trailing: OwnedBadge(owned: controller.owns('refresh')),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 8,
+                    children: [
+                      for (final hz in controller.refreshRates)
+                        ChoiceChip(
+                          label: Text('$hz Hz'),
+                          selected: controller.preferredRefresh == hz,
+                          disabledColor: DashColors.surfaceHigh,
+                          onSelected: controller.busy
+                              ? null
+                              : (_) => controller.setRefresh(hz),
+                        ),
+                    ],
+                  ),
+                  const SizedBox(height: 8),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: Text(
+                          controller.preferredRefresh == null
+                              ? 'The ROM picks the rate'
+                              : 'Preferred: ${controller.preferredRefresh} Hz',
+                          style: Theme.of(context).textTheme.bodySmall,
+                        ),
+                      ),
+                      TextButton.icon(
+                        onPressed: controller.busy
+                            ? null
+                            : () => controller.resetRefresh(),
+                        icon: const Icon(Icons.restart_alt, size: 18),
+                        label: const Text('Auto'),
+                      ),
+                    ],
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(height: 12),
             OutlinedButton.icon(
               onPressed: controller.busy ? null : controller.resetResolution,
               icon: const Icon(Icons.restart_alt),

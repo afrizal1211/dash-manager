@@ -114,6 +114,49 @@ class _PowerScreenState extends State<PowerScreen> {
                 ],
               ),
             ),
+            const SizedBox(height: 12),
+            SurfaceCard(
+              title: 'Battery flow',
+              subtitle: 'Live current, voltage and temperature',
+              child: GridView.count(
+                crossAxisCount: 2,
+                shrinkWrap: true,
+                physics: const NeverScrollableScrollPhysics(),
+                mainAxisSpacing: 10,
+                crossAxisSpacing: 10,
+                childAspectRatio: 1.7,
+                children: [
+                  MetricTile(
+                    label: 'Current',
+                    value: controller.batteryCurrentUA == null
+                        ? '-'
+                        : (controller.batteryCurrentUA! / 1000).toStringAsFixed(
+                            0,
+                          ),
+                    unit: 'mA',
+                  ),
+                  MetricTile(
+                    label: 'Voltage',
+                    value: controller.batteryVoltageUV == null
+                        ? '-'
+                        : (controller.batteryVoltageUV! / 1_000_000)
+                              .toStringAsFixed(3),
+                    unit: 'V',
+                  ),
+                  MetricTile(
+                    label: 'Status',
+                    value: controller.batteryStatus ?? '-',
+                  ),
+                  MetricTile(
+                    label: 'Temperature',
+                    value: controller.batteryTemperatureC == null
+                        ? '-'
+                        : controller.batteryTemperatureC!.toStringAsFixed(1),
+                    unit: '°C',
+                  ),
+                ],
+              ),
+            ),
           ],
         );
       },

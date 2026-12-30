@@ -183,6 +183,9 @@ class _ProfileTile extends StatelessWidget {
         data.bypass!.enabled
             ? 'Bypass ${data.bypass!.threshold}%'
             : 'Bypass off',
+      if (data.memoryDvfs != null)
+        'DDR ${data.memoryDvfs!.first ~/ 1000000}-${data.memoryDvfs!.last ~/ 1000000} MHz',
+      if (data.refresh != null) 'Refresh ${data.refresh} Hz',
     ];
     return SurfaceCard(
       title: package,
@@ -309,6 +312,11 @@ class _ProfileEditorState extends State<_ProfileEditor> {
   late bool _video;
   late bool _useDolby;
   late bool _dolby;
+  late bool _useMemoryDvfs;
+  late int _memoryMin;
+  late int _memoryMax;
+  late bool _useRefresh;
+  late int _refresh;
   String? _validation;
 
   @override
@@ -360,6 +368,11 @@ class _ProfileEditorState extends State<_ProfileEditor> {
     _video = data.video ?? false;
     _useDolby = data.dolby != null;
     _dolby = data.dolby ?? false;
+    _useMemoryDvfs = data.memoryDvfs != null;
+    _memoryMin = data.memoryDvfs?.first ?? 754;
+    _memoryMax = data.memoryDvfs?.last ?? 9594;
+    _useRefresh = data.refresh != null;
+    _refresh = data.refresh ?? 120;
   }
 
   @override
@@ -484,6 +497,10 @@ class _ProfileEditorState extends State<_ProfileEditor> {
       silky: _useSilky ? _silky : null,
       video: _useVideo ? _video : null,
       dolby: _useDolby ? _dolby : null,
+      memoryDvfs: _useMemoryDvfs
+          ? [_memoryMin * 1_000_000, _memoryMax * 1_000_000]
+          : null,
+      refresh: _useRefresh ? _refresh : null,
     );
     final ok = await widget.controller.saveProfile(name, profile);
     if (!mounted) return;
@@ -731,6 +748,59 @@ class _ProfileEditorState extends State<_ProfileEditor> {
                         label: Text('$hz Hz'),
                         selected: _touch == hz,
                         onSelected: (_) => setState(() => _touch = hz),
+                      ),
+                  ],
+                ),
+              SwitchListTile(
+                contentPadding: EdgeInsets.zero,
+                title: const Text('Memory DVFS'),
+                value: _useMemoryDvfs,
+                onChanged: (value) => setState(() => _useMemoryDvfs = value),
+              ),
+              if (_useMemoryDvfs) ...[
+                _ToggleSlider(
+                  title: 'Memory floor (MHz)',
+                  enabled: true,
+                  onToggle: (_) {},
+                  value: _memoryMin.toDouble(),
+                  min: 754,
+                  max: 9594,
+                  label: '$_memoryMin MHz',
+                  onChanged: (value) => setState(
+                    () => _memoryMin = value.toInt().clamp(754, _memoryMax),
+                  ),
+                ),
+                _ToggleSlider(
+                  title: 'Memory ceiling (MHz)',
+                  enabled: true,
+                  onToggle: (_) {},
+                  value: _memoryMax.toDouble(),
+                  min: 754,
+                  max: 9594,
+                  label: '$_memoryMax MHz',
+                  onChanged: (value) => setState(
+                    () => _memoryMax = value.toInt().clamp(_memoryMin, 9594),
+                  ),
+                ),
+              ],
+              SwitchListTile(
+                contentPadding: EdgeInsets.zero,
+                title: const Text('Refresh rate'),
+                value: _useRefresh,
+                onChanged: (value) => setState(() => _useRefresh = value),
+              ),
+              if (_useRefresh)
+                Wrap(
+                  spacing: 8,
+                  children: [
+                    for (final hz
+                        in widget.controller.refreshRates.isEmpty
+                            ? const [60, 90, 120]
+                            : widget.controller.refreshRates)
+                      ChoiceChip(
+                        label: Text('$hz Hz'),
+                        selected: _refresh == hz,
+                        onSelected: (_) => setState(() => _refresh = hz),
                       ),
                   ],
                 ),

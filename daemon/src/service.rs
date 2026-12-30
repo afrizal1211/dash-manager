@@ -24,13 +24,13 @@ use std::path::Path;
 use std::sync::Mutex;
 
 /// The original value of a control before Dash Manager touched it.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum Original {
     Text(String),
 }
 
 /// Who asked for the current value.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum Owner {
     Global,
     App,
@@ -93,6 +93,8 @@ pub fn control_bit(control: &Control) -> u32 {
         Control::DisplayExpert => 1 << 22,
         Control::Resolution => 1 << 23,
         Control::Zram => 1 << 24,
+        Control::MemoryDvfs => 1 << 25,
+        Control::Refresh => 1 << 26,
     }
 }
 
@@ -163,6 +165,7 @@ fn validate_control(control: &Control, target: &Target) -> Result<(), String> {
         }
         (Control::Bypass, _) => Err("bypass threshold is not a Dash level".into()),
         (Control::Touch, Target::Touch(hz)) if touch::RATES.contains(hz) => Ok(()),
+        (Control::Touch, Target::Touch(480)) => Err(touch::unsupported_480()),
         (Control::Touch, Target::Touch(hz)) => {
             Err(format!("touch rate {hz} is not one of {:?}", touch::RATES))
         }
@@ -226,6 +229,10 @@ fn validate_control(control: &Control, target: &Target) -> Result<(), String> {
         (Control::Zram, Target::Zram { mb, algorithm }) => Err(format!(
             "ZRAM {mb} MiB with {algorithm} is not a 128 MiB step of a known algorithm"
         )),
+        (Control::MemoryDvfs, Target::MemoryDvfs { min_hz, max_hz }) if min_hz <= max_hz => Ok(()),
+        (Control::MemoryDvfs, _) => Err("memory DVFS minimum is above maximum".into()),
+        (Control::Refresh, Target::Refresh(hz)) if (10..=240).contains(hz) => Ok(()),
+        (Control::Refresh, _) => Err("refresh rate is outside 10..=240".into()),
         _ => Err("control and target do not match".into()),
     }
 }
@@ -415,11 +422,26 @@ impl Service {
                 self.install_original(control.clone(), Original::Text("-1".into()), owner);
                 zram::apply(*mb, algorithm)?;
             }
+            (Control::MemoryDvfs, Target::MemoryDvfs { min_hz, max_hz }) => {
+                let (live_min, live_max) = memory::dvfs_range()?;
+                self.install_original(
+                    control.clone(),
+                    Original::Text(format!("{} {}", live_min, live_max)),
+                    owner,
+                );
+                memory::set_dvfs_range(*min_hz, *max_hz)?;
+            }
+            (Control::Refresh, Target::Refresh(hz)) => {
+                let live = crate::resolution::preferred_refresh().unwrap_or(0);
+                self.install_original(control.clone(), Original::Text(live.to_string()), owner);
+                crate::resolution::apply_refresh(*hz)?;
+            }
             _ => return Err(format!("control {control:?} cannot be applied")),
         }
         if let Some(entry) = self.owned.get_mut(&control) {
             entry.applied = target;
         }
+        self.persist();
         Ok(())
     }
 
@@ -428,7 +450,33 @@ impl Service {
         let Some(entry) = self.owned.remove(&control) else {
             return Ok(());
         };
-        match (control, entry.original) {
+        // The memory floor is held up by the window itself: the stored
+        // original may be a floor the device never had, so the whole range is
+        // written back before the control is forgotten. A failed write keeps
+        // the entry, so the daemon never claims to have released what it did
+        // not.
+        if let (Control::MemoryDvfs, Original::Text(value)) = (&control, &entry.original) {
+            let mut parts = value.split_whitespace();
+            let min = parts.next().and_then(|v| v.parse::<u64>().ok());
+            let max = parts.next().and_then(|v| v.parse::<u64>().ok());
+            if let (Some(min), Some(max)) = (min, max) {
+                if let Err(error) = memory::set_dvfs_range(min, max) {
+                    self.owned.insert(control, entry);
+                    self.persist();
+                    return Err(error);
+                }
+                self.persist();
+                return Ok(());
+            }
+        }
+        let result = self.restore(control, entry.original);
+        self.persist();
+        result
+    }
+
+    /// Put one original value back on the device.
+    fn restore(&mut self, control: Control, original: Original) -> Result<(), String> {
+        match (control, original) {
             (Control::Swappiness, Original::Text(value)) => {
                 value
                     .parse::<i64>()
@@ -550,8 +598,126 @@ impl Service {
                 // A ZRAM rebuild loses swapped pages; it is never redone on
                 // release. The last configuration stays until asked again.
             }
+            (Control::MemoryDvfs, Original::Text(_)) => {
+                // The whole range was already written back in `release`.
+            }
+            (Control::Refresh, Original::Text(value)) => {
+                // 0 records "the ROM had no preference of its own".
+                match value.parse::<i32>().ok() {
+                    Some(hz) if hz > 0 => {
+                        crate::resolution::apply_refresh(hz)?;
+                    }
+                    _ => crate::resolution::reset_refresh()?,
+                }
+            }
         }
         Ok(())
+    }
+
+    /// Write the ownership table to disk.
+    ///
+    /// A failed save must not undo a hardware change that already happened,
+    /// so it is reported through diagnostics and the in-memory state stays.
+    fn persist(&self) {
+        let state = crate::state::State {
+            entries: self
+                .owned
+                .iter()
+                .map(|(control, entry)| crate::state::Entry {
+                    control: control.clone(),
+                    owner: entry.owner,
+                    original: entry.original.clone(),
+                    applied: entry.applied.clone(),
+                })
+                .collect(),
+            active_app: self.active_app.clone(),
+        };
+        if let Err(error) = crate::state::save(&state) {
+            crate::diagnostics::record(
+                crate::diagnostics::AREA_CONTROL,
+                "error",
+                "persist",
+                &error,
+            );
+        }
+    }
+
+    /// Re-apply what a previous daemon owned, after a reboot or a restart.
+    ///
+    /// Each entry is applied again with its stored target; an entry that the
+    /// hardware refuses is dropped rather than kept as a lie, and the rest
+    /// still go on. The per-app package is re-applied last so its profile
+    /// owns the same controls it did before.
+    pub fn resume(&mut self) -> Vec<String> {
+        let state = match crate::state::load() {
+            Ok(state) => state,
+            Err(error) => return vec![error],
+        };
+        let mut errors = Vec::new();
+        let active_app = state.active_app.clone();
+        for entry in state.entries {
+            if active_app.is_some() && entry.owner == Owner::App {
+                continue;
+            }
+            self.owned.insert(
+                entry.control.clone(),
+                Owned {
+                    owner: entry.owner,
+                    original: entry.original,
+                    applied: entry.applied.clone(),
+                },
+            );
+            if let Err(error) = self.reapply(&entry.control) {
+                self.owned.remove(&entry.control);
+                errors.push(format!("{}: {error}", entry.control.name()));
+            }
+        }
+        self.active_app = None;
+        if let Some(package) = active_app {
+            // A saved package may have been uninstalled while the daemon was
+            // down: a profile that no longer exists is not an error.
+            let known = crate::store::load()
+                .map(|config| config.profiles.contains_key(&package))
+                .unwrap_or(false);
+            if known && let Err(error) = self.foreground(&package) {
+                errors.push(error);
+            }
+        }
+        self.persist();
+        errors
+    }
+
+    /// Write one owned control's target again without recording a new
+    /// original.
+    ///
+    /// Re-applying goes through the ordinary apply path, which keeps the
+    /// original already recorded for the control. A ZRAM rebuild is the one
+    /// exception: it would drop the swapped pages a second time, so it is
+    /// left as the last configuration instead.
+    fn reapply(&mut self, control: &Control) -> Result<(), String> {
+        // A ZRAM rebuild would drop the swapped pages a second time.
+        if matches!(control, Control::Zram) {
+            return Ok(());
+        }
+        let Some(entry) = self.owned.remove(control) else {
+            return Ok(());
+        };
+        match self.apply(control.clone(), entry.applied.clone(), entry.owner) {
+            Ok(()) => {
+                // The apply path recorded the live value as the original;
+                // the stored one is the device value before Dash Manager, so
+                // it wins.
+                if let Some(fresh) = self.owned.get_mut(control) {
+                    fresh.original = entry.original;
+                }
+                self.persist();
+                Ok(())
+            }
+            Err(error) => {
+                self.owned.insert(control.clone(), entry);
+                Err(error)
+            }
+        }
     }
 
     /// Release owned controls, continuing after an error so one bad node
@@ -574,6 +740,11 @@ impl Service {
         }
         errors
     }
+}
+
+/// Load what the previous daemon owned into the running service.
+pub fn resume() -> Vec<String> {
+    service().resume()
 }
 
 /// Keep an active bypass threshold honest as the battery level changes.
@@ -599,6 +770,26 @@ pub fn maintain_bypass() {
     };
     if live != Some(want) {
         let _ = charging::set_bypass(want);
+    }
+}
+
+/// Re-drive every owned control, one at a time, after the device woke up.
+///
+/// A display off/on cycle or a vendor reset can drop GPU, CPU and memory
+/// limits while the daemon still believes it owns them. Writing each target
+/// again is cheap and idempotent: a control that still holds its value reads
+/// it back unchanged, and one that was reset is put back. Bypass is left to
+/// [`maintain_bypass`], which already runs every two seconds.
+pub fn reassert() {
+    let mut service = service();
+    let controls: Vec<Control> = service
+        .owned
+        .keys()
+        .filter(|control| !matches!(control, Control::Bypass | Control::Zram))
+        .cloned()
+        .collect();
+    for control in controls {
+        let _ = service.reapply(&control);
     }
 }
 
@@ -807,6 +998,10 @@ fn get(target: &str) -> Result<Value, String> {
             "capacity": charging::capacity().ok(),
             "bypassSupported": charging::bypass_path().is_some(),
             "bypassActive": charging::bypass_active(),
+            "currentUA": charging::current_ua(),
+            "voltageUV": charging::voltage_uv(),
+            "status": charging::status(),
+            "temperatureC": charging::temperature_tenths().map(|tenths| tenths as f64 / 10.0),
         })),
         "memory" => {
             let (algorithms, active) = memory::zram_algorithms()?;
@@ -815,10 +1010,13 @@ fn get(target: &str) -> Result<Value, String> {
                 "zramSize": memory::zram_size()?,
                 "zramAlgorithms": algorithms,
                 "zramAlgorithm": active,
+                "dvfsSteps": memory::dvfs_steps().unwrap_or_default(),
+                "dvfs": memory::dvfs_range().ok(),
             }))
         }
         "display" => Ok(json!({"brightness": display::level()?})),
         "display.studio" => Ok(display_studio::status()),
+        "system.colors" => crate::system_colors::status(),
         "touch" => Ok(json!({
             "supported": touch::supported(),
             "halAvailable": vendor_binder::touch_available(),
@@ -826,7 +1024,17 @@ fn get(target: &str) -> Result<Value, String> {
             "boost": touch::boost(),
             "rates": touch::RATES,
         })),
-        "resolution" => Ok(crate::resolution::status()),
+        "resolution" => Ok({
+            let mut status = crate::resolution::status();
+            if let Some(fields) = status.as_object_mut() {
+                fields.insert("rates".into(), json!(crate::resolution::refresh_rates()));
+                fields.insert(
+                    "refresh".into(),
+                    json!(crate::resolution::preferred_refresh()),
+                );
+            }
+            status
+        }),
         "zram" => Ok(zram::status()),
         "diagnostics" => Ok(diagnostics::status()),
         "status" => Ok(json!({
@@ -1035,6 +1243,30 @@ fn set(rest: &str) -> Result<Value, String> {
             service.apply_global(Control::DisplayTemp, Target::DisplayTemp(mode))?;
             Ok(json!({"mode": mode}))
         }
+        "system.colors" => {
+            // `wallpaper`, or `seed STYLE_INDEX`.
+            let parts: Vec<&str> = value.split_whitespace().collect();
+            let selection = match parts.as_slice() {
+                ["wallpaper"] => crate::system_colors::Selection::Wallpaper,
+                [seed, style] => {
+                    let seed = u32::from_str_radix(seed.trim_start_matches('#'), 16)
+                        .map_err(|_| "seed colour must be hex".to_string())?;
+                    let style: usize = style
+                        .parse()
+                        .map_err(|_| "style must be an index".to_string())?;
+                    crate::system_colors::Selection::Custom { seed, style }
+                }
+                _ => return Err("expected `wallpaper` or `seed STYLE_INDEX`".into()),
+            };
+            crate::system_colors::plan(selection)
+        }
+        "system.contrast" => {
+            let level: f64 = value
+                .trim()
+                .parse()
+                .map_err(|_| "contrast must be a number".to_string())?;
+            crate::system_colors::contrast_value(level)
+        }
         "display.sunlight" | "display.silky" | "display.video" | "display.dolby" => {
             let enabled = match value.trim() {
                 "1" | "true" | "on" => true,
@@ -1099,6 +1331,24 @@ fn set(rest: &str) -> Result<Value, String> {
             service.apply_global(Control::Zram, Target::Zram { mb, algorithm })?;
             Ok(json!({"sizeMB": mb}))
         }
+        "memory.dvfs" => {
+            let parts: Vec<&str> = value.split_whitespace().collect();
+            if parts.len() != 2 {
+                return Err("expected minimum and maximum memory frequency".into());
+            }
+            let min_hz: u64 = parts[0].parse().map_err(|_| "bad minimum".to_string())?;
+            let max_hz: u64 = parts[1].parse().map_err(|_| "bad maximum".to_string())?;
+            service.apply_global(Control::MemoryDvfs, Target::MemoryDvfs { min_hz, max_hz })?;
+            Ok(json!({"minHz": min_hz, "maxHz": max_hz}))
+        }
+        "refresh" => {
+            let hz: i32 = value
+                .trim()
+                .parse()
+                .map_err(|_| "refresh needs a rate in hertz".to_string())?;
+            service.apply_global(Control::Refresh, Target::Refresh(hz))?;
+            Ok(json!({"hz": hz}))
+        }
         "app.profile" => {
             let request: Value =
                 serde_json::from_str(value).map_err(|error| format!("app.profile: {error}"))?;
@@ -1143,6 +1393,11 @@ fn action(name: &str) -> Result<Value, String> {
             // override is dropped and the panel's mode is what remains.
             let live = crate::resolution::reset()?;
             Ok(json!({"width": live.width, "height": live.height}))
+        }
+        "zram.compact" => zram::compact(),
+        "refresh.reset" => {
+            crate::resolution::reset_refresh()?;
+            Ok(json!({"refresh": crate::resolution::preferred_refresh()}))
         }
         "app.foreground" => {
             if argument.is_empty() || argument.len() > 256 {
