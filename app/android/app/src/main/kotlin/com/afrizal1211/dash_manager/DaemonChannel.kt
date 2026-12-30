@@ -20,10 +20,11 @@ object DaemonChannel {
         val socket = LocalSocket()
         return try {
             socket.connect(LocalSocketAddress(SOCKET, LocalSocketAddress.Namespace.ABSTRACT))
-            socket.outputStream.use { out ->
-                out.write((line + "\n").toByteArray())
-                out.flush()
-            }
+            // Do not close the output stream: closing it closes the socket
+            // before the daemon's answer can be read.
+            val out = socket.outputStream
+            out.write((line + "\n").toByteArray())
+            out.flush()
             BufferedReader(InputStreamReader(socket.inputStream)).readLine()
                 ?: "ERR daemon closed the connection"
         } catch (error: Exception) {
