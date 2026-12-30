@@ -51,7 +51,8 @@ if command -v zipalign >/dev/null 2>&1; then
     mv -f "$OUT.aligned" "$OUT"
     unzip -t "$OUT" >/dev/null
 fi
-sha256sum "$OUT" > "$OUT.sha256"
+# Record the bare file name so `sha256sum -c` works wherever it is downloaded.
+(cd "$(dirname "$OUT")" && sha256sum "$(basename "$OUT")") > "$OUT.sha256"
 
 echo "MODULE=$OUT"
 cat "$OUT.sha256"
