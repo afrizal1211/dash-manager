@@ -22,9 +22,11 @@ if [ -f "$DASH_LOG" ]; then
 fi
 
 # The daemon refuses every peer but this UID (and root).
-DASH_UID="$(cat "$DASH_UID_FILE" 2>/dev/null)"
+# The package directory is the authority: reinstalling the APK can assign a
+# new UID, so a cached app.uid must never win over it.
+DASH_UID="$(stat -c %u "/data/data/$DASH_PACKAGE" 2>/dev/null)"
 if [ -z "$DASH_UID" ]; then
-    DASH_UID="$(stat -c %u "/data/data/$DASH_PACKAGE" 2>/dev/null)"
+    DASH_UID="$(cat "$DASH_UID_FILE" 2>/dev/null)"
 fi
 if [ -z "$DASH_UID" ]; then
     echo "dashd: $DASH_PACKAGE is not installed; the socket stays closed" >> "$DASH_LOG"
