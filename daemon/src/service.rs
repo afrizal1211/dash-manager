@@ -4,6 +4,7 @@
 //! change (`SET`) or an action (`ACTION`). Every write goes through the
 //! ownership layer, which remembers the original value and can put it back.
 
+use crate::charging;
 use crate::cpu::Cluster;
 use crate::dash;
 use crate::display;
@@ -75,6 +76,8 @@ pub fn control_bit(control: &Control) -> u32 {
         Control::UfsScheduler => 1 << 10,
         Control::Brightness => 1 << 11,
         Control::Swappiness => 1 << 12,
+        Control::Charging => 1 << 13,
+        Control::Bypass => 1 << 14,
     }
 }
 
@@ -132,6 +135,18 @@ fn validate_control(control: &Control, target: &Target) -> Result<(), String> {
         (Control::Brightness, _) => Err("brightness is outside 1..=255".into()),
         (Control::Swappiness, Target::Swappiness(value)) if *value <= 200 => Ok(()),
         (Control::Swappiness, _) => Err("swappiness is outside 0..=200".into()),
+        (Control::Charging, Target::Charging(profile))
+            if charging::CHARGE_PROFILES.contains(profile) =>
+        {
+            Ok(())
+        }
+        (Control::Charging, _) => Err("charging profile is not a Dash tier".into()),
+        (Control::Bypass, Target::Bypass { threshold, .. })
+            if charging::BYPASS_THRESHOLDS.contains(threshold) =>
+        {
+            Ok(())
+        }
+        (Control::Bypass, _) => Err("bypass threshold is not a Dash level".into()),
         _ => Err("control and target do not match".into()),
     }
 }
@@ -180,6 +195,26 @@ impl Service {
                     owner,
                 );
                 memory::set_swappiness(i64::from(*value))?;
+            }
+            (Control::Charging, Target::Charging(profile)) => {
+                let live = charging::fcc_ua()?;
+                self.install_original(control.clone(), Original::Text(live.to_string()), owner);
+                charging::set_profile(*profile)?;
+            }
+            (Control::Bypass, Target::Bypass { enabled, threshold }) => {
+                let original = charging::bypass_active()
+                    .map(|on| if on { "1" } else { "0" }.to_string())
+                    .unwrap_or_default();
+                self.install_original(control.clone(), Original::Text(original), owner);
+                // Bypass is a level policy: enable or pause according to the
+                // battery level now, and hold the two-point band on release.
+                let want = charging::bypass_target(
+                    *enabled,
+                    *threshold,
+                    charging::capacity().ok(),
+                    false,
+                )?;
+                charging::set_bypass(want)?;
             }
             (Control::Brightness, Target::Brightness(level)) => {
                 self.install_original(
@@ -265,6 +300,29 @@ impl Service {
                     .map_err(|_| format!("bad original swappiness {value:?}"))
                     .and_then(memory::set_swappiness)?;
             }
+            (Control::Charging, Original::Text(value)) => {
+                let original: i64 = value
+                    .parse()
+                    .map_err(|_| format!("bad original charging current {value:?}"))?;
+                let path = charging::fcc_path()
+                    .ok_or_else(|| "no charging current node is published".to_string())?;
+                node::write(
+                    &path,
+                    &format!(
+                        "{original}
+"
+                    ),
+                )?;
+            }
+            (Control::Bypass, Original::Text(value)) => {
+                if let Some(was_on) = match value.as_str() {
+                    "1" => Some(true),
+                    "0" => Some(false),
+                    _ => None,
+                } {
+                    charging::set_bypass(was_on)?;
+                }
+            }
             (Control::Brightness, Original::Text(value)) => {
                 value
                     .parse::<i64>()
@@ -349,6 +407,32 @@ impl Service {
             self.active_app = None;
         }
         errors
+    }
+}
+
+/// Keep an active bypass threshold honest as the battery level changes.
+///
+/// Does nothing while nobody owns bypass. A repeated write is skipped by
+/// `charging::set_bypass`, so the OEM driver's settling interval is untouched.
+pub fn maintain_bypass() {
+    let service = service();
+    let Some(entry) = service.owned.get(&Control::Bypass) else {
+        return;
+    };
+    let Target::Bypass { enabled, threshold } = entry.applied else {
+        return;
+    };
+    let live = charging::bypass_active();
+    let Ok(want) = charging::bypass_target(
+        enabled,
+        threshold,
+        charging::capacity().ok(),
+        live == Some(true),
+    ) else {
+        return;
+    };
+    if live != Some(want) {
+        let _ = charging::set_bypass(want);
     }
 }
 
@@ -533,6 +617,18 @@ fn get(target: &str) -> Result<Value, String> {
                 "devices": devices,
             }))
         }
+        "charging" => Ok(json!({
+            "supported": charging::fcc_path().is_some(),
+            "fccUA": charging::fcc_ua().ok(),
+            "profile": charging::fcc_ua().ok().and_then(|live| {
+                charging::CHARGE_PROFILES.into_iter().find(|profile| {
+                    charging::profile_fcc_ua(*profile) == Some(live)
+                })
+            }),
+            "capacity": charging::capacity().ok(),
+            "bypassSupported": charging::bypass_path().is_some(),
+            "bypassActive": charging::bypass_active(),
+        })),
         "memory" => {
             let (algorithms, active) = memory::zram_algorithms()?;
             Ok(json!({
@@ -568,6 +664,12 @@ fn get(target: &str) -> Result<Value, String> {
                 "gpu": {"minHz": min_hz, "maxHz": max_hz},
                 "gpuGovernor": gpu_governor,
                 "ufsScheduler": ufs_scheduler,
+                "chargingProfile": charging::fcc_ua().ok().and_then(|live| {
+                    charging::CHARGE_PROFILES.into_iter().find(|profile| {
+                        charging::profile_fcc_ua(*profile) == Some(live)
+                    })
+                }),
+                "bypassActive": charging::bypass_active(),
                 "fpsgo": node::read_number(Path::new(dash::FPSGO_ENABLE)).ok(),
                 "owned": service.owned_names(),
                 "activeApp": service.active_app,
@@ -692,6 +794,32 @@ fn set(rest: &str) -> Result<Value, String> {
                 .collect::<Result<_, _>>()?;
             service.apply_global(Control::CpuOnline, Target::CpuOnline(cores.clone()))?;
             Ok(json!({"online": cores}))
+        }
+        "charging.profile" => {
+            let profile: i32 = value
+                .trim()
+                .parse()
+                .map_err(|_| "charging profile must be an integer".to_string())?;
+            service.apply_global(Control::Charging, Target::Charging(profile))?;
+            Ok(json!({"profile": profile}))
+        }
+        "bypass" => {
+            let parts: Vec<&str> = value.split_whitespace().collect();
+            if parts.len() != 2 {
+                return Err("expected bypass enabled and threshold".into());
+            }
+            let enabled = match parts[0] {
+                "1" | "true" | "on" => true,
+                "0" | "false" | "off" => false,
+                other => return Err(format!("invalid bypass value {other}")),
+            };
+            let threshold: i32 = parts[1]
+                .parse()
+                .map_err(|_| "bypass threshold must be an integer".to_string())?;
+            service.apply_global(Control::Bypass, Target::Bypass { enabled, threshold })?;
+            let want =
+                charging::bypass_target(enabled, threshold, charging::capacity().ok(), false)?;
+            Ok(json!({"enabled": want, "threshold": threshold}))
         }
         "app.profile" => {
             let request: Value =

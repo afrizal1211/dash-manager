@@ -79,6 +79,12 @@ fn serve() -> Result<(), String> {
         .map_err(|error| format!("socket address: {error}"))?;
     let listener = UnixListener::bind_addr(&address)
         .map_err(|error| format!("bind @{}: {error}", protocol::SOCKET_NAME))?;
+    std::thread::spawn(|| {
+        loop {
+            std::thread::sleep(std::time::Duration::from_secs(2));
+            service::maintain_bypass();
+        }
+    });
     for stream in listener.incoming() {
         match stream {
             Ok(stream) => {

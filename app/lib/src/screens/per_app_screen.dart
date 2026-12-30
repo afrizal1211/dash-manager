@@ -137,6 +137,8 @@ extension on AppProfileData {
     ufsScheduler: ufsScheduler,
     brightness: brightness,
     swappiness: swappiness,
+    charging: charging,
+    bypass: bypass,
   );
 }
 
@@ -176,6 +178,11 @@ class _ProfileTile extends StatelessWidget {
       if (data.ufsScheduler != null) 'UFS ${data.ufsScheduler}',
       if (data.brightness != null) 'Brightness ${data.brightness}',
       if (data.swappiness != null) 'Swappiness ${data.swappiness}',
+      if (data.charging != null) 'Charge ${data.charging}',
+      if (data.bypass != null)
+        data.bypass!.enabled
+            ? 'Bypass ${data.bypass!.threshold}%'
+            : 'Bypass off',
     ];
     return SurfaceCard(
       title: package,
@@ -283,6 +290,11 @@ class _ProfileEditorState extends State<_ProfileEditor> {
   late int _brightness;
   late bool _useSwappiness;
   late int _swappiness;
+  late bool _useCharging;
+  late int _charging;
+  late bool _useBypass;
+  late bool _bypassEnabled;
+  late int _bypassThreshold;
   String? _validation;
 
   @override
@@ -315,6 +327,11 @@ class _ProfileEditorState extends State<_ProfileEditor> {
     _brightness = data.brightness ?? 128;
     _useSwappiness = data.swappiness != null;
     _swappiness = data.swappiness ?? 100;
+    _useCharging = data.charging != null;
+    _charging = data.charging ?? 90;
+    _useBypass = data.bypass != null;
+    _bypassEnabled = data.bypass?.enabled ?? false;
+    _bypassThreshold = data.bypass?.threshold ?? 80;
   }
 
   @override
@@ -428,6 +445,10 @@ class _ProfileEditorState extends State<_ProfileEditor> {
       ufsScheduler: _useUfsScheduler ? _ufsScheduler : null,
       brightness: _useBrightness ? _brightness : null,
       swappiness: _useSwappiness ? _swappiness : null,
+      charging: _useCharging ? _charging : null,
+      bypass: _useBypass
+          ? BypassData(enabled: _bypassEnabled, threshold: _bypassThreshold)
+          : null,
     );
     final ok = await widget.controller.saveProfile(name, profile);
     if (!mounted) return;
@@ -611,6 +632,54 @@ class _ProfileEditorState extends State<_ProfileEditor> {
                 onChanged: (value) =>
                     setState(() => _swappiness = value.toInt()),
               ),
+              const Divider(color: DashColors.line),
+              SwitchListTile(
+                contentPadding: EdgeInsets.zero,
+                title: const Text('Fast-charge limit'),
+                value: _useCharging,
+                onChanged: (value) => setState(() => _useCharging = value),
+              ),
+              if (_useCharging)
+                Wrap(
+                  spacing: 8,
+                  children: [
+                    for (final profile in [0, 25, 33, 65, 85, 90])
+                      ChoiceChip(
+                        label: Text(profile == 0 ? 'Default' : '$profile%'),
+                        selected: _charging == profile,
+                        onSelected: (_) => setState(() => _charging = profile),
+                      ),
+                  ],
+                ),
+              SwitchListTile(
+                contentPadding: EdgeInsets.zero,
+                title: const Text('Bypass charging'),
+                value: _useBypass,
+                onChanged: (value) => setState(() => _useBypass = value),
+              ),
+              if (_useBypass) ...[
+                SwitchListTile(
+                  contentPadding: EdgeInsets.zero,
+                  title: const Text('Pause above threshold'),
+                  value: _bypassEnabled,
+                  onChanged: (value) => setState(() => _bypassEnabled = value),
+                ),
+                if (_bypassEnabled)
+                  Wrap(
+                    spacing: 8,
+                    children: [
+                      for (final threshold in [0, 20, 40, 80, 90])
+                        ChoiceChip(
+                          label: Text(
+                            threshold == 0 ? 'Always' : '$threshold%',
+                          ),
+                          selected: _bypassThreshold == threshold,
+                          onSelected: (_) =>
+                              setState(() => _bypassThreshold = threshold),
+                        ),
+                    ],
+                  ),
+              ],
               if (_validation != null) ...[
                 const SizedBox(height: 12),
                 ErrorBanner(message: _validation!),

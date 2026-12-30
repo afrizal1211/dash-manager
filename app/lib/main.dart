@@ -15,6 +15,7 @@ import 'src/controller.dart';
 import 'src/daemon_client.dart';
 import 'src/screens/overview_screen.dart';
 import 'src/screens/per_app_screen.dart';
+import 'src/screens/power_screen.dart';
 import 'src/screens/performance_screen.dart';
 import 'src/screens/system_screen.dart';
 import 'src/ui.dart';
@@ -33,7 +34,13 @@ class _DashManagerAppState extends State<DashManagerApp> {
   int _index = 0;
   StreamSubscription<dynamic>? _foreground;
 
-  static const _titles = ['Overview', 'Performance', 'System', 'Per-App'];
+  static const _titles = [
+    'Overview',
+    'Performance',
+    'System',
+    'Power',
+    'Per-App',
+  ];
 
   @override
   void initState() {
@@ -80,6 +87,7 @@ class _DashManagerAppState extends State<DashManagerApp> {
             OverviewScreen(),
             PerformanceScreen(),
             SystemScreen(),
+            PowerScreen(),
             PerAppScreen(),
           ],
         ),
@@ -98,6 +106,10 @@ class _DashManagerAppState extends State<DashManagerApp> {
             NavigationDestination(
               icon: Icon(Icons.tune_outlined),
               label: 'System',
+            ),
+            NavigationDestination(
+              icon: Icon(Icons.bolt_outlined),
+              label: 'Power',
             ),
             NavigationDestination(
               icon: Icon(Icons.apps_outlined),

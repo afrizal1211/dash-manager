@@ -25,6 +25,8 @@ pub enum Control {
     UfsScheduler,
     Brightness,
     Swappiness,
+    Charging,
+    Bypass,
 }
 
 impl Control {
@@ -40,6 +42,8 @@ impl Control {
             Self::UfsScheduler => "ufsScheduler".into(),
             Self::Brightness => "brightness".into(),
             Self::Swappiness => "swappiness".into(),
+            Self::Charging => "charging".into(),
+            Self::Bypass => "bypass".into(),
         }
     }
 }
@@ -66,6 +70,11 @@ pub enum Target {
     UfsScheduler(String),
     Brightness(u8),
     Swappiness(u16),
+    Charging(i32),
+    Bypass {
+        enabled: bool,
+        threshold: i32,
+    },
 }
 
 impl Target {
@@ -85,6 +94,10 @@ impl Target {
             Self::UfsScheduler(name) => json!({"scheduler": name}),
             Self::Brightness(level) => json!({"brightness": level}),
             Self::Swappiness(value) => json!({"swappiness": value}),
+            Self::Charging(profile) => json!({"profile": profile}),
+            Self::Bypass { enabled, threshold } => {
+                json!({"enabled": enabled, "threshold": threshold})
+            }
         }
     }
 }
@@ -124,6 +137,20 @@ pub struct Profile {
     pub brightness: Option<u8>,
     #[serde(default)]
     pub swappiness: Option<u16>,
+    /// Fast-charge current tier; 0 releases the cap.
+    #[serde(default)]
+    pub charging: Option<i32>,
+    /// Pause charging above a battery level.
+    #[serde(default)]
+    pub bypass: Option<BypassSetting>,
+}
+
+/// Bypass charging inside a profile.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct BypassSetting {
+    pub enabled: bool,
+    pub threshold: i32,
 }
 
 /// Settings for one CPU cluster.
@@ -190,6 +217,18 @@ impl Profile {
         }
         if let Some(value) = self.swappiness {
             controls.push((Control::Swappiness, Target::Swappiness(value)));
+        }
+        if let Some(profile) = self.charging {
+            controls.push((Control::Charging, Target::Charging(profile)));
+        }
+        if let Some(bypass) = &self.bypass {
+            controls.push((
+                Control::Bypass,
+                Target::Bypass {
+                    enabled: bypass.enabled,
+                    threshold: bypass.threshold,
+                },
+            ));
         }
         controls
     }
@@ -268,6 +307,16 @@ impl Profile {
                 (Control::Brightness, _) => return Err("brightness is outside 1..=255".into()),
                 (Control::Swappiness, Target::Swappiness(value)) if value <= 200 => {}
                 (Control::Swappiness, _) => return Err("swappiness is outside 0..=200".into()),
+                (Control::Charging, Target::Charging(profile))
+                    if crate::charging::CHARGE_PROFILES.contains(&profile) => {}
+                (Control::Charging, Target::Charging(profile)) => {
+                    return Err(format!("charging profile {profile} is not a Dash tier"));
+                }
+                (Control::Bypass, Target::Bypass { threshold, .. })
+                    if crate::charging::BYPASS_THRESHOLDS.contains(&threshold) => {}
+                (Control::Bypass, Target::Bypass { threshold, .. }) => {
+                    return Err(format!("bypass threshold {threshold} is not a Dash level"));
+                }
                 _ => return Err("unsupported control".into()),
             }
         }

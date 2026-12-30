@@ -70,6 +70,15 @@ Map<String, dynamic> _ufs() => {
   'devices': {'sda': 'none', 'sdb': 'none', 'sdc': 'cpq'},
 };
 
+Map<String, dynamic> _charging() => {
+  'supported': true,
+  'fccUA': 22000000,
+  'profile': 90,
+  'capacity': 72,
+  'bypassSupported': true,
+  'bypassActive': false,
+};
+
 Map<String, dynamic> _gpuDetail() => {
   'minHz': 338000000,
   'maxHz': 1612000000,
@@ -90,6 +99,7 @@ void mockDaemon({
     'GET app.profiles': 'OK ${jsonEncode({'profiles': profiles})}',
     'GET ufs': 'OK ${jsonEncode(_ufs())}',
     'GET gpu': 'OK ${jsonEncode(_gpuDetail())}',
+    'GET charging': 'OK ${jsonEncode(_charging())}',
   };
   TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
       .setMockMethodCallHandler(_daemon, (call) async {
@@ -338,6 +348,45 @@ void main() {
     expect(cpu.keys, ['0']);
     expect((cpu['0'] as Map<String, dynamic>)['governor'], 'performance');
     controller.dispose();
+  });
+
+  testWidgets('the Power tab sends charging and bypass commands', (
+    tester,
+  ) async {
+    final sent = <String>[];
+    mockDaemon(sent: sent);
+    final controller = makeController();
+    await pumpApp(tester, controller);
+
+    await tester.tap(find.text('Power'));
+    await tester.pumpAndSettle();
+    expect(find.text('Fast-charge limit'), findsOneWidget);
+    expect(find.textContaining('Battery: 72%'), findsOneWidget);
+
+    await tester.tap(find.widgetWithText(ChoiceChip, '65%').first);
+    await tester.pumpAndSettle();
+    expect(sent, contains('SET charging.profile 65'));
+
+    await tester.tap(find.text('Pause above threshold'));
+    await tester.pumpAndSettle();
+    expect(sent, contains('SET bypass 1 80'));
+    controller.dispose();
+  });
+
+  test('a profile carries charging and bypass settings', () {
+    final data = AppProfileData.fromJson({
+      'enabled': true,
+      'charging': 85,
+      'bypass': {'enabled': true, 'threshold': 90},
+    });
+    expect(data.charging, 85);
+    expect(data.bypass?.enabled, isTrue);
+    expect(data.bypass?.threshold, 90);
+    expect(data.toJson(), {
+      'enabled': true,
+      'charging': 85,
+      'bypass': {'enabled': true, 'threshold': 90},
+    });
   });
 
   testWidgets('the core switch keeps at least one core online', (tester) async {

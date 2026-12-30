@@ -6,6 +6,7 @@
 //!
 //! This crate is written for the Dash (Xiaomi Dash / MT6991) device tree.
 
+pub mod charging;
 pub mod cpu;
 pub mod dash;
 pub mod display;

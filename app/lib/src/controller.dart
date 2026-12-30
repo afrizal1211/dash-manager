@@ -12,6 +12,22 @@ import 'package:flutter/foundation.dart';
 
 import 'daemon_client.dart';
 
+/// Bypass charging inside a stored profile.
+@immutable
+class BypassData {
+  const BypassData({required this.enabled, required this.threshold});
+
+  final bool enabled;
+  final int threshold;
+
+  factory BypassData.fromJson(Map<String, dynamic> json) => BypassData(
+    enabled: json['enabled'] as bool? ?? false,
+    threshold: (json['threshold'] as num?)?.toInt() ?? 80,
+  );
+
+  Map<String, dynamic> toJson() => {'enabled': enabled, 'threshold': threshold};
+}
+
 /// One CPU cluster inside a stored profile, matching `per_app::CpuCluster`.
 @immutable
 class CpuClusterData {
@@ -46,6 +62,8 @@ class AppProfileData {
     this.ufsScheduler,
     this.brightness,
     this.swappiness,
+    this.charging,
+    this.bypass,
   });
 
   final bool enabled;
@@ -59,6 +77,8 @@ class AppProfileData {
   final String? ufsScheduler;
   final int? brightness;
   final int? swappiness;
+  final int? charging;
+  final BypassData? bypass;
 
   factory AppProfileData.fromJson(Map<String, dynamic> json) {
     return AppProfileData(
@@ -82,6 +102,10 @@ class AppProfileData {
       ufsScheduler: json['ufs_scheduler'] as String?,
       brightness: (json['brightness'] as num?)?.toInt(),
       swappiness: (json['swappiness'] as num?)?.toInt(),
+      charging: (json['charging'] as num?)?.toInt(),
+      bypass: (json['bypass'] as Map<String, dynamic>?) != null
+          ? BypassData.fromJson(json['bypass'] as Map<String, dynamic>)
+          : null,
     );
   }
 
@@ -99,6 +123,8 @@ class AppProfileData {
     if (ufsScheduler != null) map['ufs_scheduler'] = ufsScheduler;
     if (brightness != null) map['brightness'] = brightness;
     if (swappiness != null) map['swappiness'] = swappiness;
+    if (charging != null) map['charging'] = charging;
+    if (bypass != null) map['bypass'] = bypass!.toJson();
     return map;
   }
 
@@ -110,7 +136,9 @@ class AppProfileData {
       cpuOnline == null &&
       ufsScheduler == null &&
       brightness == null &&
-      swappiness == null;
+      swappiness == null &&
+      charging == null &&
+      bypass == null;
 }
 
 /// The cpufreq policy groups that lose their directory when every member is
@@ -166,6 +194,21 @@ class DashController extends ChangeNotifier {
 
   String? get ufsScheduler => settings['ufsScheduler'] as String?;
 
+  /// The live fast-charge current cap in microamps, when published.
+  int? get fccUA => (chargingDetail['fccUA'] as num?)?.toInt();
+
+  /// The active charging tier, or null when the ROM's ceiling is restored.
+  int? get chargingProfile =>
+      (chargingDetail['profile'] as num?)?.toInt() ??
+      (settings['chargingProfile'] as num?)?.toInt();
+
+  /// Battery level 0..=100, when published.
+  int? get capacity => (chargingDetail['capacity'] as num?)?.toInt();
+
+  bool? get bypassActive => chargingDetail['bypassActive'] as bool?;
+
+  bool get bypassSupported => chargingDetail['bypassSupported'] == true;
+
   /// The cpufreq policies this board publishes, smallest first.
   List<int> get cpuPolicies {
     final clusters = cpu['clusters'] as Map<String, dynamic>?;
@@ -194,6 +237,7 @@ class DashController extends ChangeNotifier {
 
   Map<String, dynamic> ufsSchedulers = const {};
   Map<String, dynamic> gpuDetail = const {};
+  Map<String, dynamic> chargingDetail = const {};
 
   /// The GPU governors the Mali driver publishes.
   List<String> get gpuGovernors =>
@@ -211,6 +255,7 @@ class DashController extends ChangeNotifier {
       client.request('GET', 'app.profiles'),
       client.request('GET', 'ufs'),
       client.request('GET', 'gpu'),
+      client.request('GET', 'charging'),
     ]);
     for (final result in results) {
       if (result case DaemonError(:final message)) {
@@ -232,6 +277,8 @@ class DashController extends ChangeNotifier {
         (results[4] as DaemonOk).value as Map<String, dynamic>? ?? const {};
     gpuDetail =
         (results[5] as DaemonOk).value as Map<String, dynamic>? ?? const {};
+    chargingDetail =
+        (results[6] as DaemonOk).value as Map<String, dynamic>? ?? const {};
     connected = true;
     error = null;
     notifyListeners();
@@ -283,6 +330,12 @@ class DashController extends ChangeNotifier {
 
   Future<bool> setUfsScheduler(String name) =>
       _send('SET', 'ufs.scheduler $name');
+
+  Future<bool> setChargingProfile(int profile) =>
+      _send('SET', 'charging.profile $profile');
+
+  Future<bool> setBypass(bool enabled, int threshold) =>
+      _send('SET', 'bypass ${enabled ? 1 : 0} $threshold');
 
   /// Set the hotpluggable cores that stay online.
   Future<bool> setCpuOnline(List<int> cores) =>
