@@ -39,7 +39,14 @@ set_perm "$MODPATH/app" 0 0 0755
 set_perm "$MODPATH/app/DashManager.apk" 0 0 0644
 
 ui_print "- Installing Dash Manager app"
-pm install -r "$MODPATH/app/DashManager.apk" || abort "! APK installation failed"
+# A CI-built APK is signed with a throwaway debug key, so an existing install
+# can carry a different signature. Replacing it is safe: per-app profiles live
+# in /data/adb/dash-manager, not in the app's data directory.
+if ! pm install -r "$MODPATH/app/DashManager.apk"; then
+    ui_print "- Signature mismatch; replacing the existing install"
+    pm uninstall com.afrizal1211.dashmanager >/dev/null 2>&1
+    pm install "$MODPATH/app/DashManager.apk" || abort "! APK installation failed"
+fi
 
 DASH_STATE=/data/adb/dash-manager
 umask 077
