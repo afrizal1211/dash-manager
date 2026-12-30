@@ -38,4 +38,4 @@ if [ ! -x "$DASH_DAEMON" ]; then
     exit 1
 fi
 
-"$DASH_DAEMON" >> "$DASH_LOG" 2>&1 &
+nohup "$DASH_DAEMON" >> "$DASH_LOG" 2>&1 &
