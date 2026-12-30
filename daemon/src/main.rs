@@ -7,6 +7,9 @@
 use dash_manager_daemon::protocol;
 use dash_manager_daemon::service;
 use std::io::{BufRead, BufReader, Write};
+#[cfg(target_os = "android")]
+use std::os::android::net::SocketAddrExt;
+#[cfg(not(target_os = "android"))]
 use std::os::linux::net::SocketAddrExt;
 use std::os::unix::net::{SocketAddr, UnixListener, UnixStream};
 
