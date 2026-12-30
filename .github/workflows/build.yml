@@ -29,8 +29,10 @@ jobs:
 
       - name: Install Android NDK and build tools
         run: |
-          yes | sdkmanager --licenses >/dev/null || true
-          sdkmanager --install "ndk;27.2.12479018" "build-tools;35.0.0"
+          SDKMANAGER="$(find "$ANDROID_HOME/cmdline-tools" -name sdkmanager -type f | sort -V | tail -1)"
+          [ -n "$SDKMANAGER" ] || { echo "sdkmanager not found" >&2; exit 1; }
+          yes | "$SDKMANAGER" --licenses >/dev/null || true
+          "$SDKMANAGER" --install "ndk;27.2.12479018" "build-tools;35.0.0"
 
       - uses: dtolnay/rust-toolchain@stable
         with:
