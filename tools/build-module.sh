@@ -36,7 +36,8 @@ mkdir -p "$(dirname "$OUT")"
 )
 unzip -t "$OUT" >/dev/null
 if command -v zipalign >/dev/null 2>&1; then
-    zipalign -P 16384 -f 4 "$OUT" "$OUT.aligned"
+    # -P takes page size in KB (16 = 16 KB pages).
+    zipalign -P 16 -f 4 "$OUT" "$OUT.aligned"
     mv -f "$OUT.aligned" "$OUT"
     unzip -t "$OUT" >/dev/null
 fi
