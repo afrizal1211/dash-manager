@@ -38,6 +38,30 @@ jobs:
         with:
           targets: aarch64-linux-android
 
+      - name: Signing key
+        # A release is signed with the project key from the repository secrets,
+        # so every published APK has one identity and updates install over it.
+        # Without the secrets the build falls back to the debug key.
+        env:
+          KEYSTORE_BASE64: ${{ secrets.DASH_KEYSTORE_BASE64 }}
+          KEYSTORE_PASS: ${{ secrets.DASH_KEYSTORE_PASS }}
+          KEY_PASS: ${{ secrets.DASH_KEY_PASS }}
+          KEY_ALIAS: ${{ secrets.DASH_KEY_ALIAS }}
+        run: |
+          if [ -n "${KEYSTORE_BASE64:-}" ]; then
+            keystore="$RUNNER_TEMP/dash-manager.jks"
+            printf '%s' "$KEYSTORE_BASE64" | base64 -d > "$keystore"
+            chmod 600 "$keystore"
+            {
+              echo "storeFile=$keystore"
+              echo "storePassword=${KEYSTORE_PASS:?DASH_KEYSTORE_PASS is required with the keystore}"
+              echo "keyPassword=${KEY_PASS:-$KEYSTORE_PASS}"
+              echo "keyAlias=${KEY_ALIAS:-dash-manager}"
+            } > app/android/key.properties
+          else
+            echo "No signing secrets: the APK keeps the debug key."
+          fi
+
       - name: Flutter checks and APK
         working-directory: app
         run: |
@@ -49,7 +73,8 @@ jobs:
       - name: Build privileged daemon for arm64 Android
         run: |
           NDK="$(find "$ANDROID_HOME/ndk" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -1)"
-          export CC="$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android28-clang"
+          # API 31 matches minSdk; libbinder_ndk only ships for API 29+.
+          export CC="$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android31-clang"
           export CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER="$CC"
           # 16 KB page-compatible ELF for Android 15+ / Dash.
           export RUSTFLAGS="-C link-arg=-Wl,-z,max-page-size=16384"

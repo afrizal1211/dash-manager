@@ -9,13 +9,25 @@
 pub mod charging;
 pub mod cpu;
 pub mod dash;
+pub mod diagnostics;
 pub mod display;
+pub mod display_studio;
 pub mod gpu;
 pub mod lock;
 pub mod memory;
 pub mod node;
 pub mod per_app;
 pub mod protocol;
+pub mod resolution;
 pub mod service;
 pub mod store;
+pub mod touch;
 pub mod ufs;
+pub mod zram;
+
+// The vendor HAL bridge links `libbinder_ndk`, which only Android ships.
+#[cfg(target_os = "android")]
+pub mod vendor_binder;
+#[cfg(not(target_os = "android"))]
+#[path = "vendor_binder_stub.rs"]
+pub mod vendor_binder;

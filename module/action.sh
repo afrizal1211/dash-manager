@@ -11,4 +11,4 @@ fi
 rm -f "$DASH_ROOT/dashd.lock"
 
 echo "- Restarting Dash Manager daemon"
-"$MODDIR/service.sh"
+sh "$MODDIR/service.sh"

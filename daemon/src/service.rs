@@ -7,12 +7,17 @@
 use crate::charging;
 use crate::cpu::Cluster;
 use crate::dash;
+use crate::diagnostics;
 use crate::display;
+use crate::display_studio;
 use crate::memory;
 use crate::node;
 use crate::per_app::{Control, Profile, Target, is_cpu_policy};
 use crate::protocol;
 use crate::store;
+use crate::touch;
+use crate::vendor_binder;
+use crate::zram;
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -78,6 +83,16 @@ pub fn control_bit(control: &Control) -> u32 {
         Control::Swappiness => 1 << 12,
         Control::Charging => 1 << 13,
         Control::Bypass => 1 << 14,
+        Control::Touch => 1 << 15,
+        Control::DisplayColor => 1 << 16,
+        Control::DisplayTemp => 1 << 17,
+        Control::DisplaySunlight => 1 << 18,
+        Control::DisplaySilky => 1 << 19,
+        Control::DisplayVideo => 1 << 20,
+        Control::DisplayDolby => 1 << 21,
+        Control::DisplayExpert => 1 << 22,
+        Control::Resolution => 1 << 23,
+        Control::Zram => 1 << 24,
     }
 }
 
@@ -147,6 +162,70 @@ fn validate_control(control: &Control, target: &Target) -> Result<(), String> {
             Ok(())
         }
         (Control::Bypass, _) => Err("bypass threshold is not a Dash level".into()),
+        (Control::Touch, Target::Touch(hz)) if touch::RATES.contains(hz) => Ok(()),
+        (Control::Touch, Target::Touch(hz)) => {
+            Err(format!("touch rate {hz} is not one of {:?}", touch::RATES))
+        }
+        (Control::DisplayColor, Target::DisplayColor(mode))
+            if display_studio::COLOR_MODES.contains(mode) =>
+        {
+            Ok(())
+        }
+        (Control::DisplayColor, Target::DisplayColor(mode)) => {
+            Err(format!("display colour {mode} is not a Dash mode"))
+        }
+        (Control::DisplayTemp, Target::DisplayTemp(mode))
+            if display_studio::TEMPERATURES.contains(mode) =>
+        {
+            Ok(())
+        }
+        (Control::DisplayTemp, Target::DisplayTemp(mode)) => {
+            Err(format!("display temperature {mode} is not a Dash mode"))
+        }
+        (Control::DisplaySunlight, Target::DisplayToggle { feature, .. })
+        | (Control::DisplaySilky, Target::DisplayToggle { feature, .. })
+        | (Control::DisplayVideo, Target::DisplayToggle { feature, .. })
+        | (Control::DisplayDolby, Target::DisplayToggle { feature, .. })
+            if display_studio::toggle_case(feature).is_some() =>
+        {
+            Ok(())
+        }
+        (Control::DisplayExpert, Target::DisplayExpert { gamut, channels })
+            if (1..=3).contains(gamut)
+                && channels.len() == display_studio::EXPERT_DEFAULTS.len() =>
+        {
+            for (index, value) in channels.iter().enumerate() {
+                let channel = index as i32 + 1;
+                if display_studio::channel_bounds(channel)
+                    .is_some_and(|(min, max)| !(min..=max).contains(value))
+                {
+                    return Err(format!("expert channel {channel} is out of range"));
+                }
+            }
+            Ok(())
+        }
+        (Control::DisplayExpert, Target::DisplayExpert { .. }) => {
+            Err("expert calibration needs gamut 1..=3 and 8 channels".into())
+        }
+        (
+            Control::Resolution,
+            Target::Resolution {
+                width,
+                height,
+                density,
+            },
+        ) => crate::resolution::valid(*width, *height, *density),
+        (Control::Resolution, _) => Err("resolution control needs a canvas".into()),
+        (Control::Zram, Target::Zram { mb, algorithm })
+            if (0..=zram::MAX_MB).contains(mb)
+                && mb % 128 == 0
+                && zram::KNOWN_ALGORITHMS.contains(&algorithm.as_str()) =>
+        {
+            Ok(())
+        }
+        (Control::Zram, Target::Zram { mb, algorithm }) => Err(format!(
+            "ZRAM {mb} MiB with {algorithm} is not a 128 MiB step of a known algorithm"
+        )),
         _ => Err("control and target do not match".into()),
     }
 }
@@ -280,6 +359,62 @@ impl Service {
                     crate::gpu::apply_range(target.0, target.1)?;
                 }
             }
+            (Control::Touch, Target::Touch(hz)) => {
+                self.install_original(
+                    control.clone(),
+                    Original::Text(touch::rate().unwrap_or(120).to_string()),
+                    owner,
+                );
+                touch::apply(*hz)?;
+            }
+            (Control::DisplayColor, Target::DisplayColor(mode)) => {
+                self.install_original(control.clone(), Original::Text("-1".into()), owner);
+                display_studio::set_color(*mode)?;
+            }
+            (Control::DisplayTemp, Target::DisplayTemp(mode)) => {
+                self.install_original(control.clone(), Original::Text("-1".into()), owner);
+                display_studio::set_temp(*mode)?;
+            }
+            (
+                Control::DisplaySunlight
+                | Control::DisplaySilky
+                | Control::DisplayVideo
+                | Control::DisplayDolby,
+                Target::DisplayToggle { feature, enabled },
+            ) => {
+                self.install_original(control.clone(), Original::Text("false".into()), owner);
+                display_studio::set_toggle(feature, *enabled)?;
+            }
+            (Control::DisplayExpert, Target::DisplayExpert { gamut, channels }) => {
+                self.install_original(control.clone(), Original::Text("-1".into()), owner);
+                let original_pro = matches!(
+                    self.owned
+                        .get(&Control::DisplayColor)
+                        .map(|entry| entry.applied.clone()),
+                    Some(Target::DisplayColor(0))
+                );
+                display_studio::set_expert(*gamut, channels, original_pro)?;
+            }
+            (
+                Control::Resolution,
+                Target::Resolution {
+                    width,
+                    height,
+                    density,
+                },
+            ) => {
+                let live = crate::resolution::live()?;
+                self.install_original(
+                    control.clone(),
+                    Original::Text(format!("{}x{}x{}", live.width, live.height, live.density)),
+                    owner,
+                );
+                crate::resolution::apply(*width, *height, *density)?;
+            }
+            (Control::Zram, Target::Zram { mb, algorithm }) => {
+                self.install_original(control.clone(), Original::Text("-1".into()), owner);
+                zram::apply(*mb, algorithm)?;
+            }
             _ => return Err(format!("control {control:?} cannot be applied")),
         }
         if let Some(entry) = self.owned.get_mut(&control) {
@@ -383,6 +518,37 @@ impl Service {
             }
             (Control::UfsScheduler, Original::Text(value)) => {
                 crate::ufs::apply(&value)?;
+            }
+            (Control::Touch, Original::Text(value)) => {
+                // The panel keeps its rate: the ROM reads the same node.
+                if let Ok(hz) = value.parse::<i32>()
+                    && touch::RATES.contains(&hz)
+                {
+                    touch::apply(hz)?;
+                }
+            }
+            // The display HAL has no portable read-original transaction, so
+            // a release gives ownership up instead of guessing a mode: the
+            // daemon stops writing and the ROM owns future changes.
+            (
+                Control::DisplayColor
+                | Control::DisplayTemp
+                | Control::DisplaySunlight
+                | Control::DisplaySilky
+                | Control::DisplayVideo
+                | Control::DisplayDolby
+                | Control::DisplayExpert,
+                Original::Text(_),
+            ) => {}
+            (Control::Resolution, Original::Text(_)) => {
+                // `wm` remembers its own override across reboots, so the
+                // canvas goes back to native instead of being parsed from the
+                // remembered value.
+                crate::resolution::reset()?;
+            }
+            (Control::Zram, Original::Text(_)) => {
+                // A ZRAM rebuild loses swapped pages; it is never redone on
+                // release. The last configuration stays until asked again.
             }
         }
         Ok(())
@@ -550,7 +716,20 @@ impl Service {
 pub fn handle(line: &str) -> String {
     match handle_inner(line) {
         Ok(value) => protocol::ok(value),
-        Err(error) => protocol::err(&error),
+        Err(error) => {
+            // The app shows the error once; the log keeps it so it can be
+            // read afterwards.
+            diagnostics::record(
+                diagnostics::AREA_CONTROL,
+                "error",
+                "request",
+                &format!(
+                    "{error} (request: {})",
+                    line.chars().take(120).collect::<String>()
+                ),
+            );
+            protocol::err(&error)
+        }
     }
 }
 
@@ -639,6 +818,17 @@ fn get(target: &str) -> Result<Value, String> {
             }))
         }
         "display" => Ok(json!({"brightness": display::level()?})),
+        "display.studio" => Ok(display_studio::status()),
+        "touch" => Ok(json!({
+            "supported": touch::supported(),
+            "halAvailable": vendor_binder::touch_available(),
+            "rate": touch::rate(),
+            "boost": touch::boost(),
+            "rates": touch::RATES,
+        })),
+        "resolution" => Ok(crate::resolution::status()),
+        "zram" => Ok(zram::status()),
+        "diagnostics" => Ok(diagnostics::status()),
         "status" => Ok(json!({
             "owned": service.owned_names(),
             "ownedMask": service.owned_mask(),
@@ -821,6 +1011,94 @@ fn set(rest: &str) -> Result<Value, String> {
                 charging::bypass_target(enabled, threshold, charging::capacity().ok(), false)?;
             Ok(json!({"enabled": want, "threshold": threshold}))
         }
+        "touch.profile" => {
+            let hz: i32 = value
+                .trim()
+                .parse()
+                .map_err(|_| "touch rate must be an integer in hertz".to_string())?;
+            service.apply_global(Control::Touch, Target::Touch(hz))?;
+            Ok(json!({"rate": hz}))
+        }
+        "display.color" => {
+            let mode: i32 = value
+                .trim()
+                .parse()
+                .map_err(|_| "display colour must be an integer".to_string())?;
+            service.apply_global(Control::DisplayColor, Target::DisplayColor(mode))?;
+            Ok(json!({"mode": mode}))
+        }
+        "display.temp" => {
+            let mode: i32 = value
+                .trim()
+                .parse()
+                .map_err(|_| "display temperature must be an integer".to_string())?;
+            service.apply_global(Control::DisplayTemp, Target::DisplayTemp(mode))?;
+            Ok(json!({"mode": mode}))
+        }
+        "display.sunlight" | "display.silky" | "display.video" | "display.dolby" => {
+            let enabled = match value.trim() {
+                "1" | "true" | "on" => true,
+                "0" | "false" | "off" => false,
+                other => return Err(format!("invalid display toggle value {other}")),
+            };
+            let feature = target.trim_start_matches("display.").to_string();
+            let control = match feature.as_str() {
+                "sunlight" => Control::DisplaySunlight,
+                "silky" => Control::DisplaySilky,
+                "video" => Control::DisplayVideo,
+                _ => Control::DisplayDolby,
+            };
+            service.apply_global(control, Target::DisplayToggle { feature, enabled })?;
+            Ok(json!({"enabled": enabled}))
+        }
+        "display.expert" => {
+            let parts: Vec<&str> = value.split_whitespace().collect();
+            if parts.len() != 9 {
+                return Err("expected gamut and 8 calibration channels".into());
+            }
+            let gamut: i32 = parts[0].parse().map_err(|_| "bad gamut".to_string())?;
+            let channels: Vec<i32> = parts[1..]
+                .iter()
+                .map(|token| {
+                    token
+                        .parse::<i32>()
+                        .map_err(|_| format!("bad channel {token}"))
+                })
+                .collect::<Result<_, _>>()?;
+            service.apply_global(
+                Control::DisplayExpert,
+                Target::DisplayExpert { gamut, channels },
+            )?;
+            Ok(json!({"gamut": gamut}))
+        }
+        "resolution" => {
+            let parts: Vec<&str> = value.split_whitespace().collect();
+            if parts.len() != 3 {
+                return Err("expected width, height and density".into());
+            }
+            let width: i64 = parts[0].parse().map_err(|_| "bad width".to_string())?;
+            let height: i64 = parts[1].parse().map_err(|_| "bad height".to_string())?;
+            let density: i64 = parts[2].parse().map_err(|_| "bad density".to_string())?;
+            service.apply_global(
+                Control::Resolution,
+                Target::Resolution {
+                    width,
+                    height,
+                    density,
+                },
+            )?;
+            Ok(json!({"width": width, "height": height, "density": density}))
+        }
+        "zram" => {
+            let parts: Vec<&str> = value.split_whitespace().collect();
+            if parts.len() != 2 {
+                return Err("expected size in MiB and algorithm".into());
+            }
+            let mb: i32 = parts[0].parse().map_err(|_| "bad size".to_string())?;
+            let algorithm = parts[1].to_string();
+            service.apply_global(Control::Zram, Target::Zram { mb, algorithm })?;
+            Ok(json!({"sizeMB": mb}))
+        }
         "app.profile" => {
             let request: Value =
                 serde_json::from_str(value).map_err(|error| format!("app.profile: {error}"))?;
@@ -856,6 +1134,16 @@ fn action(name: &str) -> Result<Value, String> {
             "cpuPolicies": dash::CPU_POLICIES.len(),
             "backlightMaxRaw": display::max_raw()?,
         })),
+        "diagnostics.clear" => {
+            diagnostics::clear();
+            Ok(json!({"cleared": true}))
+        }
+        "resolution.reset" => {
+            // `wm` keeps its own state, so a reset needs no ownership: the
+            // override is dropped and the panel's mode is what remains.
+            let live = crate::resolution::reset()?;
+            Ok(json!({"width": live.width, "height": live.height}))
+        }
         "app.foreground" => {
             if argument.is_empty() || argument.len() > 256 {
                 return Err("app.foreground needs a package".into());

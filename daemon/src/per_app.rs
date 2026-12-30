@@ -27,6 +27,16 @@ pub enum Control {
     Swappiness,
     Charging,
     Bypass,
+    Touch,
+    DisplayColor,
+    DisplayTemp,
+    DisplaySunlight,
+    DisplaySilky,
+    DisplayVideo,
+    DisplayDolby,
+    DisplayExpert,
+    Resolution,
+    Zram,
 }
 
 impl Control {
@@ -44,6 +54,16 @@ impl Control {
             Self::Swappiness => "swappiness".into(),
             Self::Charging => "charging".into(),
             Self::Bypass => "bypass".into(),
+            Self::Touch => "touch".into(),
+            Self::DisplayColor => "displayColor".into(),
+            Self::DisplayTemp => "displayTemp".into(),
+            Self::DisplaySunlight => "sunlight".into(),
+            Self::DisplaySilky => "silky".into(),
+            Self::DisplayVideo => "video".into(),
+            Self::DisplayDolby => "dolby".into(),
+            Self::DisplayExpert => "displayExpert".into(),
+            Self::Resolution => "resolution".into(),
+            Self::Zram => "zram".into(),
         }
     }
 }
@@ -75,6 +95,26 @@ pub enum Target {
         enabled: bool,
         threshold: i32,
     },
+    Touch(i32),
+    DisplayColor(i32),
+    DisplayTemp(i32),
+    DisplayToggle {
+        feature: String,
+        enabled: bool,
+    },
+    DisplayExpert {
+        gamut: i32,
+        channels: Vec<i32>,
+    },
+    Resolution {
+        width: i64,
+        height: i64,
+        density: i64,
+    },
+    Zram {
+        mb: i32,
+        algorithm: String,
+    },
 }
 
 impl Target {
@@ -98,6 +138,21 @@ impl Target {
             Self::Bypass { enabled, threshold } => {
                 json!({"enabled": enabled, "threshold": threshold})
             }
+            Self::Touch(profile) => json!({"profile": profile}),
+            Self::DisplayColor(mode) => json!({"mode": mode}),
+            Self::DisplayTemp(mode) => json!({"mode": mode}),
+            Self::DisplayToggle { feature, enabled } => {
+                json!({"feature": feature, "enabled": enabled})
+            }
+            Self::DisplayExpert { gamut, channels } => {
+                json!({"gamut": gamut, "channels": channels})
+            }
+            Self::Resolution {
+                width,
+                height,
+                density,
+            } => json!({"width": width, "height": height, "density": density}),
+            Self::Zram { mb, algorithm } => json!({"sizeMB": mb, "algorithm": algorithm}),
         }
     }
 }
@@ -143,6 +198,55 @@ pub struct Profile {
     /// Pause charging above a battery level.
     #[serde(default)]
     pub bypass: Option<BypassSetting>,
+    /// Touch report rate in hertz, 120 or 240.
+    #[serde(default)]
+    pub touch: Option<i32>,
+    /// Colour mode: -1 ROM, 0 Original PRO, 1 vivid, 2 saturated.
+    #[serde(default)]
+    pub display_color: Option<i32>,
+    /// White balance: -1 ROM, 1 cool, 2 neutral, 3 warm.
+    #[serde(default)]
+    pub display_temp: Option<i32>,
+    #[serde(default)]
+    pub sunlight: Option<bool>,
+    #[serde(default)]
+    pub silky: Option<bool>,
+    #[serde(default)]
+    pub video: Option<bool>,
+    #[serde(default)]
+    pub dolby: Option<bool>,
+    /// Expert calibration, only valid with Original PRO.
+    #[serde(default)]
+    pub display_expert: Option<ExpertSetting>,
+    #[serde(default)]
+    pub resolution: Option<ResolutionSetting>,
+    #[serde(default)]
+    pub zram: Option<ZramSetting>,
+}
+
+/// Expert calibration inside a profile.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ExpertSetting {
+    pub gamut: i32,
+    pub channels: Vec<i32>,
+}
+
+/// Canvas override inside a profile.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ResolutionSetting {
+    pub width: i64,
+    pub height: i64,
+    pub density: i64,
+}
+
+/// ZRAM configuration inside a profile.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ZramSetting {
+    pub size_mb: i32,
+    pub algorithm: String,
 }
 
 /// Bypass charging inside a profile.
@@ -227,6 +331,59 @@ impl Profile {
                 Target::Bypass {
                     enabled: bypass.enabled,
                     threshold: bypass.threshold,
+                },
+            ));
+        }
+        if let Some(hz) = self.touch {
+            controls.push((Control::Touch, Target::Touch(hz)));
+        }
+        if let Some(mode) = self.display_color {
+            controls.push((Control::DisplayColor, Target::DisplayColor(mode)));
+        }
+        if let Some(mode) = self.display_temp {
+            controls.push((Control::DisplayTemp, Target::DisplayTemp(mode)));
+        }
+        for (name, enabled, control) in [
+            ("sunlight", self.sunlight, Control::DisplaySunlight),
+            ("silky", self.silky, Control::DisplaySilky),
+            ("video", self.video, Control::DisplayVideo),
+            ("dolby", self.dolby, Control::DisplayDolby),
+        ] {
+            if let Some(enabled) = enabled {
+                controls.push((
+                    control,
+                    Target::DisplayToggle {
+                        feature: name.to_string(),
+                        enabled,
+                    },
+                ));
+            }
+        }
+        if let Some(expert) = &self.display_expert {
+            controls.push((
+                Control::DisplayExpert,
+                Target::DisplayExpert {
+                    gamut: expert.gamut,
+                    channels: expert.channels.clone(),
+                },
+            ));
+        }
+        if let Some(canvas) = &self.resolution {
+            controls.push((
+                Control::Resolution,
+                Target::Resolution {
+                    width: canvas.width,
+                    height: canvas.height,
+                    density: canvas.density,
+                },
+            ));
+        }
+        if let Some(zram) = &self.zram {
+            controls.push((
+                Control::Zram,
+                Target::Zram {
+                    mb: zram.size_mb,
+                    algorithm: zram.algorithm.clone(),
                 },
             ));
         }
@@ -316,6 +473,70 @@ impl Profile {
                     if crate::charging::BYPASS_THRESHOLDS.contains(&threshold) => {}
                 (Control::Bypass, Target::Bypass { threshold, .. }) => {
                     return Err(format!("bypass threshold {threshold} is not a Dash level"));
+                }
+                (Control::Touch, Target::Touch(hz)) if crate::touch::RATES.contains(&hz) => {}
+                (Control::Touch, Target::Touch(hz)) => {
+                    return Err(format!(
+                        "touch rate {hz} is not one of {:?}",
+                        crate::touch::RATES
+                    ));
+                }
+                (Control::DisplayColor, Target::DisplayColor(mode))
+                    if crate::display_studio::COLOR_MODES.contains(&mode) => {}
+                (Control::DisplayColor, Target::DisplayColor(mode)) => {
+                    return Err(format!("display colour {mode} is not a Dash mode"));
+                }
+                (Control::DisplayTemp, Target::DisplayTemp(mode))
+                    if crate::display_studio::TEMPERATURES.contains(&mode) => {}
+                (Control::DisplayTemp, Target::DisplayTemp(mode)) => {
+                    return Err(format!("display temperature {mode} is not a Dash mode"));
+                }
+                (Control::DisplaySunlight, Target::DisplayToggle { feature, .. })
+                | (Control::DisplaySilky, Target::DisplayToggle { feature, .. })
+                | (Control::DisplayVideo, Target::DisplayToggle { feature, .. })
+                | (Control::DisplayDolby, Target::DisplayToggle { feature, .. })
+                    if crate::display_studio::toggle_case(feature.as_str()).is_some() => {}
+                (Control::DisplaySunlight, _)
+                | (Control::DisplaySilky, _)
+                | (Control::DisplayVideo, _)
+                | (Control::DisplayDolby, _) => {
+                    return Err("a display toggle needs a known feature".into());
+                }
+                (Control::DisplayExpert, Target::DisplayExpert { gamut, channels })
+                    if (1..=3).contains(&gamut)
+                        && channels.len() == crate::display_studio::EXPERT_DEFAULTS.len() =>
+                {
+                    for (index, value) in channels.iter().enumerate() {
+                        let channel = index as i32 + 1;
+                        if crate::display_studio::channel_bounds(channel)
+                            .is_some_and(|(min, max)| !(min..=max).contains(value))
+                        {
+                            return Err(format!("expert channel {channel} is out of range"));
+                        }
+                    }
+                }
+                (Control::DisplayExpert, Target::DisplayExpert { .. }) => {
+                    return Err("expert calibration needs gamut 1..=3 and 8 channels".into());
+                }
+                (
+                    Control::Resolution,
+                    Target::Resolution {
+                        width,
+                        height,
+                        density,
+                    },
+                ) => {
+                    crate::resolution::valid(width, height, density)?;
+                }
+                (Control::Resolution, _) => return Err("resolution control needs a canvas".into()),
+                (Control::Zram, Target::Zram { mb, algorithm })
+                    if (0..=crate::zram::MAX_MB).contains(&mb)
+                        && mb % 128 == 0
+                        && crate::zram::KNOWN_ALGORITHMS.contains(&algorithm.as_str()) => {}
+                (Control::Zram, Target::Zram { mb, algorithm }) => {
+                    return Err(format!(
+                        "ZRAM {mb} MiB with {algorithm} is not a 128 MiB step of a known algorithm"
+                    ));
                 }
                 _ => return Err("unsupported control".into()),
             }
@@ -477,6 +698,37 @@ mod tests {
                 .unwrap_err()
                 .contains("every policy")
         );
+    }
+
+    #[test]
+    fn a_profile_with_the_hub_controls_is_validated() {
+        let raw = r#"{"profiles":{"a":{"enabled":true,"touch":240,"display_color":0,"display_temp":2,"sunlight":true,"silky":false,"video":true,"dolby":false,"display_expert":{"gamut":1,"channels":[255,255,255,0,0,0,50,262]},"resolution":{"width":1080,"height":2338,"density":440},"zram":{"size_mb":8192,"algorithm":"lz4"}}}}"#;
+        let config = Config::parse(raw).unwrap();
+        let profile = &config.profiles["a"];
+        assert_eq!(profile.touch, Some(240));
+        assert_eq!(profile.display_color, Some(0));
+        assert_eq!(profile.sunlight, Some(true));
+        assert_eq!(profile.resolution.as_ref().unwrap().height, 2338);
+        assert_eq!(profile.zram.as_ref().unwrap().size_mb, 8192);
+        // touch, colour, temp, 4 toggles, expert, resolution and zram.
+        assert_eq!(profile.controls().len(), 10);
+
+        let bad_rate = r#"{"profiles":{"a":{"enabled":true,"touch":480}}}"#;
+        assert!(Config::parse(bad_rate).unwrap_err().contains("touch rate"));
+
+        let bad_expert = r#"{"profiles":{"a":{"enabled":true,"display_expert":{"gamut":1,"channels":[255,255,255,0,60,0,50,262]}}}}"#;
+        assert!(Config::parse(bad_expert).is_err());
+
+        let bad_canvas = r#"{"profiles":{"a":{"enabled":true,"resolution":{"width":4000,"height":2338,"density":440}}}}"#;
+        assert!(Config::parse(bad_canvas).is_err());
+
+        let bad_zram =
+            r#"{"profiles":{"a":{"enabled":true,"zram":{"size_mb":100,"algorithm":"lz4"}}}}"#;
+        assert!(Config::parse(bad_zram).is_err());
+
+        let unknown_algorithm =
+            r#"{"profiles":{"a":{"enabled":true,"zram":{"size_mb":8192,"algorithm":"brotli"}}}}"#;
+        assert!(Config::parse(unknown_algorithm).is_err());
     }
 
     #[test]

@@ -39,9 +39,9 @@ set_perm "$MODPATH/app" 0 0 0755
 set_perm "$MODPATH/app/DashManager.apk" 0 0 0644
 
 ui_print "- Installing Dash Manager app"
-# A CI-built APK is signed with a throwaway debug key, so an existing install
-# can carry a different signature. Replacing it is safe: per-app profiles live
-# in /data/adb/dash-manager, not in the app's data directory.
+# An existing install can carry a different signature (a debug-signed build).
+# Replacing it is safe: per-app profiles live in /data/adb/dash-manager, not
+# in the app's data directory.
 if ! pm install -r "$MODPATH/app/DashManager.apk"; then
     ui_print "- Signature mismatch; replacing the existing install"
     pm uninstall com.afrizal1211.dashmanager >/dev/null 2>&1
@@ -52,7 +52,10 @@ DASH_STATE=/data/adb/dash-manager
 umask 077
 mkdir -p "$DASH_STATE"
 chmod 0700 "$DASH_STATE" 2>/dev/null
-DASH_UID="$(stat -c %u /data/data/com.afrizal1211.dashmanager 2>/dev/null)"
+# The package manager is the authority; the data directory only appears at
+# the app's first launch.
+DASH_UID="$(pm list packages -U 2>/dev/null | sed -n 's/^package:com.afrizal1211.dashmanager uid:\([0-9]*\)$/\1/p' | head -1)"
+[ -n "$DASH_UID" ] || DASH_UID="$(stat -c %u /data/data/com.afrizal1211.dashmanager 2>/dev/null)"
 if [ -n "$DASH_UID" ]; then
     printf '%s\n' "$DASH_UID" > "$DASH_STATE/app.uid"
     chmod 0600 "$DASH_STATE/app.uid" 2>/dev/null

@@ -295,6 +295,20 @@ class _ProfileEditorState extends State<_ProfileEditor> {
   late bool _useBypass;
   late bool _bypassEnabled;
   late int _bypassThreshold;
+  late bool _useTouch;
+  late int _touch;
+  late bool _useDisplayColor;
+  late int _displayColor;
+  late bool _useDisplayTemp;
+  late int _displayTemp;
+  late bool _useSunlight;
+  late bool _sunlight;
+  late bool _useSilky;
+  late bool _silky;
+  late bool _useVideo;
+  late bool _video;
+  late bool _useDolby;
+  late bool _dolby;
   String? _validation;
 
   @override
@@ -332,6 +346,20 @@ class _ProfileEditorState extends State<_ProfileEditor> {
     _useBypass = data.bypass != null;
     _bypassEnabled = data.bypass?.enabled ?? false;
     _bypassThreshold = data.bypass?.threshold ?? 80;
+    _useTouch = data.touch != null;
+    _touch = data.touch ?? 240;
+    _useDisplayColor = data.displayColor != null;
+    _displayColor = data.displayColor ?? 0;
+    _useDisplayTemp = data.displayTemp != null;
+    _displayTemp = data.displayTemp ?? 2;
+    _useSunlight = data.sunlight != null;
+    _sunlight = data.sunlight ?? false;
+    _useSilky = data.silky != null;
+    _silky = data.silky ?? false;
+    _useVideo = data.video != null;
+    _video = data.video ?? false;
+    _useDolby = data.dolby != null;
+    _dolby = data.dolby ?? false;
   }
 
   @override
@@ -449,6 +477,13 @@ class _ProfileEditorState extends State<_ProfileEditor> {
       bypass: _useBypass
           ? BypassData(enabled: _bypassEnabled, threshold: _bypassThreshold)
           : null,
+      touch: _useTouch ? _touch : null,
+      displayColor: _useDisplayColor ? _displayColor : null,
+      displayTemp: _useDisplayTemp ? _displayTemp : null,
+      sunlight: _useSunlight ? _sunlight : null,
+      silky: _useSilky ? _silky : null,
+      video: _useVideo ? _video : null,
+      dolby: _useDolby ? _dolby : null,
     );
     final ok = await widget.controller.saveProfile(name, profile);
     if (!mounted) return;
@@ -680,6 +715,111 @@ class _ProfileEditorState extends State<_ProfileEditor> {
                     ],
                   ),
               ],
+              const Divider(color: DashColors.line),
+              SwitchListTile(
+                contentPadding: EdgeInsets.zero,
+                title: const Text('Touch report rate'),
+                value: _useTouch,
+                onChanged: (value) => setState(() => _useTouch = value),
+              ),
+              if (_useTouch)
+                Wrap(
+                  spacing: 8,
+                  children: [
+                    for (final hz in [120, 240])
+                      ChoiceChip(
+                        label: Text('$hz Hz'),
+                        selected: _touch == hz,
+                        onSelected: (_) => setState(() => _touch = hz),
+                      ),
+                  ],
+                ),
+              SwitchListTile(
+                contentPadding: EdgeInsets.zero,
+                title: const Text('Display colour'),
+                value: _useDisplayColor,
+                onChanged: (value) => setState(() => _useDisplayColor = value),
+              ),
+              if (_useDisplayColor)
+                Wrap(
+                  spacing: 8,
+                  children: [
+                    for (final (mode, label) in [
+                      (-1, 'ROM'),
+                      (0, 'Original PRO'),
+                      (1, 'Vivid'),
+                      (2, 'Saturated'),
+                    ])
+                      ChoiceChip(
+                        label: Text(label),
+                        selected: _displayColor == mode,
+                        onSelected: (_) => setState(() => _displayColor = mode),
+                      ),
+                  ],
+                ),
+              SwitchListTile(
+                contentPadding: EdgeInsets.zero,
+                title: const Text('White balance'),
+                value: _useDisplayTemp,
+                onChanged: (value) => setState(() => _useDisplayTemp = value),
+              ),
+              if (_useDisplayTemp)
+                Wrap(
+                  spacing: 8,
+                  children: [
+                    for (final (mode, label) in [
+                      (-1, 'ROM'),
+                      (1, 'Cool'),
+                      (2, 'Neutral'),
+                      (3, 'Warm'),
+                    ])
+                      ChoiceChip(
+                        label: Text(label),
+                        selected: _displayTemp == mode,
+                        onSelected: (_) => setState(() => _displayTemp = mode),
+                      ),
+                  ],
+                ),
+              for (final (title, used, value, setUsed, setValue) in [
+                (
+                  'Sunlight readability',
+                  _useSunlight,
+                  _sunlight,
+                  (bool on) => _useSunlight = on,
+                  (bool on) => _sunlight = on,
+                ),
+                (
+                  'Silky rendering',
+                  _useSilky,
+                  _silky,
+                  (bool on) => _useSilky = on,
+                  (bool on) => _silky = on,
+                ),
+                (
+                  'Video enhancement',
+                  _useVideo,
+                  _video,
+                  (bool on) => _useVideo = on,
+                  (bool on) => _video = on,
+                ),
+                (
+                  'Dolby Vision',
+                  _useDolby,
+                  _dolby,
+                  (bool on) => _useDolby = on,
+                  (bool on) => _dolby = on,
+                ),
+              ])
+                SwitchListTile(
+                  contentPadding: EdgeInsets.zero,
+                  title: Text(title),
+                  subtitle: const Text('Set on enter, released on leave'),
+                  value: used,
+                  onChanged: (on) => setState(() {
+                    setUsed(on);
+                    if (on) setValue(value);
+                  }),
+                ),
               if (_validation != null) ...[
                 const SizedBox(height: 12),
                 ErrorBanner(message: _validation!),

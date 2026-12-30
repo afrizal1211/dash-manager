@@ -86,6 +86,62 @@ Map<String, dynamic> _gpuDetail() => {
   'governors': ['simple_ondemand', 'performance', 'powersave'],
 };
 
+Map<String, dynamic> _touch() => {
+  'supported': true,
+  'halAvailable': true,
+  'rate': 120,
+  'boost': true,
+  'rates': [120, 240],
+};
+
+Map<String, dynamic> _displayStudio() => {
+  'supported': true,
+  'colorModes': [-1, 0, 1, 2],
+  'temperatures': [-1, 1, 2, 3],
+  'expertDefaults': [255, 255, 255, 0, 0, 0, 50, 262],
+  'expertBounds': {
+    '1': [0, 255],
+    '5': [-40, 50],
+  },
+  'brightness': 128,
+};
+
+Map<String, dynamic> _resolution() => {
+  'nativeWidth': 1280,
+  'nativeHeight': 2772,
+  'nativeDensity': 520,
+  'width': 1280,
+  'height': 2772,
+  'density': 520,
+  'overridden': false,
+  'peakHzX10': 1200,
+};
+
+Map<String, dynamic> _diagnostics() => {
+  'hottestC': 42,
+  'hottestName': 'soc',
+  'memTotalKB': 16000000,
+  'memAvailableKB': 8000000,
+  'batteryCapacity': 72,
+  'kernel': '6.6.118-android15',
+  'touchRate': 120,
+  'thermalZones': [
+    {'name': 'thermal_zone0', 'type': 'soc', 'celsius': 42},
+  ],
+  'log': [
+    {'area': 'control', 'level': 'error', 'code': 'request', 'message': 'x'},
+  ],
+};
+
+Map<String, dynamic> _zram() => {
+  'sizeMB': 12288,
+  'algorithms': ['lzo', 'lz4', 'zstd'],
+  'algorithm': 'lz4',
+  'swapActive': true,
+  'usedMB': 512,
+  'swappiness': 100,
+};
+
 void mockDaemon({
   Map<String, dynamic> settings = const {},
   Map<String, dynamic> profiles = const {},
@@ -100,6 +156,12 @@ void mockDaemon({
     'GET ufs': 'OK ${jsonEncode(_ufs())}',
     'GET gpu': 'OK ${jsonEncode(_gpuDetail())}',
     'GET charging': 'OK ${jsonEncode(_charging())}',
+    'GET touch': 'OK ${jsonEncode(_touch())}',
+    'GET display.studio': 'OK ${jsonEncode(_displayStudio())}',
+    'GET resolution': 'OK ${jsonEncode(_resolution())}',
+    'GET zram': 'OK ${jsonEncode(_zram())}',
+    'GET diagnostics': 'OK ${jsonEncode(_diagnostics())}',
+    'ACTION diagnostics.clear': 'OK {"cleared": true}',
   };
   TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
       .setMockMethodCallHandler(_daemon, (call) async {
@@ -402,6 +464,71 @@ void main() {
     expect(canTakeCoreOffline([1, 4, 7], 4), isFalse);
     // Policy0 keeps core 0, so any of cpu1..cpu3 may go offline.
     expect(canTakeCoreOffline([1], 1), isTrue);
+  });
+
+  testWidgets('the hardware studio reaches the daemon', (tester) async {
+    final sent = <String>[];
+    mockDaemon(sent: sent);
+    final controller = makeController();
+    await pumpApp(tester, controller);
+
+    Future<void> open(String label) async {
+      final tile = find.widgetWithText(ListTile, label);
+      await tester.scrollUntilVisible(
+        tile,
+        200,
+        scrollable: find.byType(Scrollable).first,
+      );
+      await tester.tap(tile);
+      await tester.pumpAndSettle();
+    }
+
+    await open('Touch');
+    await tester.tap(find.widgetWithText(ChoiceChip, '240 Hz'));
+    await tester.pumpAndSettle();
+    expect(sent, contains('SET touch.profile 240'));
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+
+    await open('Display Studio');
+    await tester.tap(find.widgetWithText(ChoiceChip, 'Vivid'));
+    await tester.pumpAndSettle();
+    expect(sent, contains('SET display.color 1'));
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+
+    await open('Resolution');
+    final preset = find.widgetWithText(ListTile, '1080p');
+    await tester.scrollUntilVisible(
+      preset,
+      200,
+      scrollable: find.byType(Scrollable).first,
+    );
+    await tester.ensureVisible(preset);
+    await tester.pumpAndSettle();
+    await tester.tap(preset);
+    await tester.pumpAndSettle();
+    expect(sent, contains('SET resolution 1080 2338 440'));
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+
+    await open('ZRAM');
+    expect(find.text('Compressed memory'), findsOneWidget);
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+
+    await open('Diagnostics');
+    await tester.pumpAndSettle();
+    expect(find.text('Health'), findsOneWidget);
+    expect(find.text('6.6.118-android15'), findsOneWidget);
+    final log = find.text('Daemon log');
+    await tester.scrollUntilVisible(
+      log,
+      200,
+      scrollable: find.byType(Scrollable).first,
+    );
+    expect(log, findsOneWidget);
+    controller.dispose();
   });
 
   testWidgets('performance and system tabs reach the daemon', (tester) async {

@@ -4,6 +4,11 @@ library;
 import 'package:flutter/material.dart';
 
 import '../ui.dart';
+import 'diagnostics_screen.dart';
+import 'display_studio_screen.dart';
+import 'resolution_screen.dart';
+import 'touch_screen.dart';
+import 'zram_screen.dart';
 
 class OverviewScreen extends StatelessWidget {
   const OverviewScreen({super.key});
@@ -101,6 +106,67 @@ class OverviewScreen extends StatelessWidget {
                     unit: 'GiB',
                   ),
                   MetricTile(label: 'ZRAM algorithm', value: algorithm),
+                ],
+              ),
+            ),
+            const SizedBox(height: 12),
+            SurfaceCard(
+              title: 'Hardware studio',
+              subtitle: 'Touch, display, canvas, memory, health',
+              child: Column(
+                children: [
+                  for (final (icon, label, subtitle, screen) in [
+                    (
+                      Icons.touch_app_outlined,
+                      'Touch',
+                      'Report rate',
+                      const TouchScreen(),
+                    ),
+                    (
+                      Icons.palette_outlined,
+                      'Display Studio',
+                      'Colour, white balance, calibration',
+                      const DisplayStudioScreen(),
+                    ),
+                    (
+                      Icons.aspect_ratio_outlined,
+                      'Resolution',
+                      'Canvas size and density',
+                      const ResolutionScreen(),
+                    ),
+                    (
+                      Icons.memory_outlined,
+                      'ZRAM',
+                      'Compressed swap',
+                      const ZramScreen(),
+                    ),
+                    (
+                      Icons.monitor_heart_outlined,
+                      'Diagnostics',
+                      'Health and daemon log',
+                      const DiagnosticsScreen(),
+                    ),
+                  ])
+                    ListTile(
+                      contentPadding: EdgeInsets.zero,
+                      leading: Icon(icon, color: DashColors.accent),
+                      title: Text(label),
+                      subtitle: Text(subtitle),
+                      trailing: const Icon(Icons.chevron_right),
+                      onTap: () => Navigator.of(context).push(
+                        MaterialPageRoute<void>(
+                          // The pushed route is above the tab's DashScope,
+                          // so the screen gets its own.
+                          builder: (_) => DashScope(
+                            controller: controller,
+                            child: Scaffold(
+                              appBar: AppBar(title: Text(label)),
+                              body: screen,
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
                 ],
               ),
             ),

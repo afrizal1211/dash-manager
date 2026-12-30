@@ -28,6 +28,68 @@ class BypassData {
   Map<String, dynamic> toJson() => {'enabled': enabled, 'threshold': threshold};
 }
 
+/// Expert calibration inside a stored profile.
+@immutable
+class ExpertData {
+  const ExpertData({required this.gamut, required this.channels});
+
+  final int gamut;
+  final List<int> channels;
+
+  factory ExpertData.fromJson(Map<String, dynamic> json) => ExpertData(
+    gamut: (json['gamut'] as num?)?.toInt() ?? 1,
+    channels:
+        (json['channels'] as List?)
+            ?.map((value) => (value as num).toInt())
+            .toList() ??
+        const [],
+  );
+
+  Map<String, dynamic> toJson() => {'gamut': gamut, 'channels': channels};
+}
+
+/// A canvas override inside a stored profile.
+@immutable
+class ResolutionData {
+  const ResolutionData({
+    required this.width,
+    required this.height,
+    required this.density,
+  });
+
+  final int width;
+  final int height;
+  final int density;
+
+  factory ResolutionData.fromJson(Map<String, dynamic> json) => ResolutionData(
+    width: (json['width'] as num?)?.toInt() ?? 0,
+    height: (json['height'] as num?)?.toInt() ?? 0,
+    density: (json['density'] as num?)?.toInt() ?? 0,
+  );
+
+  Map<String, dynamic> toJson() => {
+    'width': width,
+    'height': height,
+    'density': density,
+  };
+}
+
+/// A ZRAM configuration inside a stored profile.
+@immutable
+class ZramData {
+  const ZramData({required this.sizeMB, required this.algorithm});
+
+  final int sizeMB;
+  final String algorithm;
+
+  factory ZramData.fromJson(Map<String, dynamic> json) => ZramData(
+    sizeMB: (json['size_mb'] as num?)?.toInt() ?? 0,
+    algorithm: json['algorithm'] as String? ?? 'lz4',
+  );
+
+  Map<String, dynamic> toJson() => {'size_mb': sizeMB, 'algorithm': algorithm};
+}
+
 /// One CPU cluster inside a stored profile, matching `per_app::CpuCluster`.
 @immutable
 class CpuClusterData {
@@ -64,6 +126,16 @@ class AppProfileData {
     this.swappiness,
     this.charging,
     this.bypass,
+    this.touch,
+    this.displayColor,
+    this.displayTemp,
+    this.sunlight,
+    this.silky,
+    this.video,
+    this.dolby,
+    this.displayExpert,
+    this.resolution,
+    this.zram,
   });
 
   final bool enabled;
@@ -79,6 +151,16 @@ class AppProfileData {
   final int? swappiness;
   final int? charging;
   final BypassData? bypass;
+  final int? touch;
+  final int? displayColor;
+  final int? displayTemp;
+  final bool? sunlight;
+  final bool? silky;
+  final bool? video;
+  final bool? dolby;
+  final ExpertData? displayExpert;
+  final ResolutionData? resolution;
+  final ZramData? zram;
 
   factory AppProfileData.fromJson(Map<String, dynamic> json) {
     return AppProfileData(
@@ -106,6 +188,22 @@ class AppProfileData {
       bypass: (json['bypass'] as Map<String, dynamic>?) != null
           ? BypassData.fromJson(json['bypass'] as Map<String, dynamic>)
           : null,
+      touch: (json['touch'] as num?)?.toInt(),
+      displayColor: (json['display_color'] as num?)?.toInt(),
+      displayTemp: (json['display_temp'] as num?)?.toInt(),
+      sunlight: json['sunlight'] as bool?,
+      silky: json['silky'] as bool?,
+      video: json['video'] as bool?,
+      dolby: json['dolby'] as bool?,
+      displayExpert: (json['display_expert'] as Map<String, dynamic>?) != null
+          ? ExpertData.fromJson(json['display_expert'] as Map<String, dynamic>)
+          : null,
+      resolution: (json['resolution'] as Map<String, dynamic>?) != null
+          ? ResolutionData.fromJson(json['resolution'] as Map<String, dynamic>)
+          : null,
+      zram: (json['zram'] as Map<String, dynamic>?) != null
+          ? ZramData.fromJson(json['zram'] as Map<String, dynamic>)
+          : null,
     );
   }
 
@@ -125,6 +223,16 @@ class AppProfileData {
     if (swappiness != null) map['swappiness'] = swappiness;
     if (charging != null) map['charging'] = charging;
     if (bypass != null) map['bypass'] = bypass!.toJson();
+    if (touch != null) map['touch'] = touch;
+    if (displayColor != null) map['display_color'] = displayColor;
+    if (displayTemp != null) map['display_temp'] = displayTemp;
+    if (sunlight != null) map['sunlight'] = sunlight;
+    if (silky != null) map['silky'] = silky;
+    if (video != null) map['video'] = video;
+    if (dolby != null) map['dolby'] = dolby;
+    if (displayExpert != null) map['display_expert'] = displayExpert!.toJson();
+    if (resolution != null) map['resolution'] = resolution!.toJson();
+    if (zram != null) map['zram'] = zram!.toJson();
     return map;
   }
 
@@ -138,7 +246,17 @@ class AppProfileData {
       brightness == null &&
       swappiness == null &&
       charging == null &&
-      bypass == null;
+      bypass == null &&
+      touch == null &&
+      displayColor == null &&
+      displayTemp == null &&
+      sunlight == null &&
+      silky == null &&
+      video == null &&
+      dolby == null &&
+      displayExpert == null &&
+      resolution == null &&
+      zram == null;
 }
 
 /// The cpufreq policy groups that lose their directory when every member is
@@ -209,6 +327,31 @@ class DashController extends ChangeNotifier {
 
   bool get bypassSupported => chargingDetail['bypassSupported'] == true;
 
+  bool get touchSupported => touchDetail['supported'] == true;
+
+  bool get displayStudioSupported => displayStudio['supported'] == true;
+
+  /// The live colour mode, or null when the daemon owns none.
+  int? get displayColor {
+    final applied = settings['applied'] as Map<String, dynamic>?;
+    return (applied?['displayColor'] as Map<String, dynamic>?)?['mode'] as int?;
+  }
+
+  /// The live white-balance mode, or null when the daemon owns none.
+  int? get displayTemp {
+    final applied = settings['applied'] as Map<String, dynamic>?;
+    return (applied?['displayTemp'] as Map<String, dynamic>?)?['mode'] as int?;
+  }
+
+  /// Whether the daemon currently owns a named control.
+  bool owns(String control) => owned.contains(control);
+
+  /// The applied target of a named control, if any.
+  Map<String, dynamic> applied(String control) {
+    final applied = settings['applied'] as Map<String, dynamic>?;
+    return (applied?[control] as Map<String, dynamic>?) ?? const {};
+  }
+
   /// The cpufreq policies this board publishes, smallest first.
   List<int> get cpuPolicies {
     final clusters = cpu['clusters'] as Map<String, dynamic>?;
@@ -238,6 +381,11 @@ class DashController extends ChangeNotifier {
   Map<String, dynamic> ufsSchedulers = const {};
   Map<String, dynamic> gpuDetail = const {};
   Map<String, dynamic> chargingDetail = const {};
+  Map<String, dynamic> touchDetail = const {};
+  Map<String, dynamic> displayStudio = const {};
+  Map<String, dynamic> resolutionDetail = const {};
+  Map<String, dynamic> zramDetail = const {};
+  Map<String, dynamic> diagnosticsDetail = const {};
 
   /// The GPU governors the Mali driver publishes.
   List<String> get gpuGovernors =>
@@ -256,6 +404,10 @@ class DashController extends ChangeNotifier {
       client.request('GET', 'ufs'),
       client.request('GET', 'gpu'),
       client.request('GET', 'charging'),
+      client.request('GET', 'touch'),
+      client.request('GET', 'display.studio'),
+      client.request('GET', 'resolution'),
+      client.request('GET', 'zram'),
     ]);
     for (final result in results) {
       if (result case DaemonError(:final message)) {
@@ -279,6 +431,14 @@ class DashController extends ChangeNotifier {
         (results[5] as DaemonOk).value as Map<String, dynamic>? ?? const {};
     chargingDetail =
         (results[6] as DaemonOk).value as Map<String, dynamic>? ?? const {};
+    touchDetail =
+        (results[7] as DaemonOk).value as Map<String, dynamic>? ?? const {};
+    displayStudio =
+        (results[8] as DaemonOk).value as Map<String, dynamic>? ?? const {};
+    resolutionDetail =
+        (results[9] as DaemonOk).value as Map<String, dynamic>? ?? const {};
+    zramDetail =
+        (results[10] as DaemonOk).value as Map<String, dynamic>? ?? const {};
     connected = true;
     error = null;
     notifyListeners();
@@ -336,6 +496,48 @@ class DashController extends ChangeNotifier {
 
   Future<bool> setBypass(bool enabled, int threshold) =>
       _send('SET', 'bypass ${enabled ? 1 : 0} $threshold');
+
+  Future<bool> setTouchRate(int hz) => _send('SET', 'touch.profile $hz');
+
+  Future<bool> setDisplayColor(int mode) => _send('SET', 'display.color $mode');
+
+  Future<bool> setDisplayTemp(int mode) => _send('SET', 'display.temp $mode');
+
+  Future<bool> setDisplayToggle(String feature, bool enabled) =>
+      _send('SET', 'display.$feature ${enabled ? 1 : 0}');
+
+  Future<bool> setDisplayExpert(int gamut, List<int> channels) =>
+      _send('SET', 'display.expert $gamut ${channels.join(' ')}');
+
+  Future<bool> setResolution(int width, int height, int density) =>
+      _send('SET', 'resolution $width $height $density');
+
+  Future<bool> resetResolution() => _send('ACTION', 'resolution.reset');
+
+  Future<bool> setZram(int sizeMB, String algorithm) =>
+      _send('SET', 'zram $sizeMB $algorithm');
+
+  /// Diagnostics are read on demand; loading them refreshes nothing else.
+  Future<void> loadDiagnostics() async {
+    final result = await client.request('GET', 'diagnostics');
+    if (result case DaemonOk(:final value)) {
+      diagnosticsDetail = value as Map<String, dynamic>? ?? const {};
+      notifyListeners();
+    } else if (result case DaemonError(:final message)) {
+      error = message;
+      notifyListeners();
+    }
+  }
+
+  Future<void> clearDiagnostics() async {
+    final result = await client.request('ACTION', 'diagnostics.clear');
+    if (result case DaemonError(:final message)) {
+      error = message;
+      notifyListeners();
+      return;
+    }
+    await loadDiagnostics();
+  }
 
   /// Set the hotpluggable cores that stay online.
   Future<bool> setCpuOnline(List<int> cores) =>

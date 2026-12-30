@@ -91,6 +91,29 @@ pub fn ufs_scheduler_path(device: &str) -> PathBuf {
     PathBuf::from(format!("/sys/block/{device}/queue/scheduler"))
 }
 
+/// The touch report-rate node. It takes hertz and reads back
+/// `report_rate: <hz>`.
+///
+/// The node is owned by `system`, so the daemon reads it only when it may:
+/// an unreadable node is answered as unknown, never as a crash.
+pub const TOUCH_REPORT_RATE: &str = "/proc/xm_htc_report_rate";
+
+/// The touch-boost switch, the only touch node the kernel publishes here.
+pub const TOUCH_BOOST_ENABLE: &str = "/proc/touch_boost/enable";
+
+/// The native panel mode, used before any override is set.
+pub const NATIVE_WIDTH: i64 = 1280;
+pub const NATIVE_HEIGHT: i64 = 2772;
+pub const NATIVE_DENSITY: i64 = 520;
+
+/// Android's window manager command, the only writer of an override.
+pub const WM_COMMAND: &str = "/system/bin/cmd";
+
+/// ZRAM statistics: original, compressed and used bytes.
+pub fn zram_mm_stat_path() -> PathBuf {
+    PathBuf::from(format!("{ZRAM}/mm_stat"))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

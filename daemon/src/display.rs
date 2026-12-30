@@ -51,7 +51,8 @@ pub fn level() -> Result<i64, String> {
     Ok(from_raw(raw, max))
 }
 
-fn backlight_node() -> Result<std::path::PathBuf, String> {
+/// The first backlight node the panel publishes.
+pub fn backlight_node() -> Result<std::path::PathBuf, String> {
     dash::BACKLIGHT_NODES
         .iter()
         .map(std::path::PathBuf::from)
