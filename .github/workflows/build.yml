@@ -27,10 +27,10 @@ jobs:
           flutter-version: 3.44.8
           cache: true
 
-      - uses: android-actions/setup-android@v3
-
       - name: Install Android NDK and build tools
-        run: sdkmanager --install "ndk;27.2.12479018" "build-tools;35.0.0"
+        run: |
+          yes | sdkmanager --licenses >/dev/null || true
+          sdkmanager --install "ndk;27.2.12479018" "build-tools;35.0.0"
 
       - uses: dtolnay/rust-toolchain@stable
         with:
@@ -46,7 +46,7 @@ jobs:
 
       - name: Build privileged daemon for arm64 Android
         run: |
-          NDK="$ANDROID_HOME/ndk/27.2.12479018"
+          NDK="$(find "$ANDROID_HOME/ndk" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -1)"
           export CC="$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android28-clang"
           export CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER="$CC"
           # 16 KB page-compatible ELF for Android 15+ / Dash.
@@ -55,7 +55,8 @@ jobs:
 
       - name: Assemble module ZIP
         run: |
-          export PATH="$ANDROID_HOME/build-tools/35.0.0:$PATH"
+          ZIPALIGN="$(find "$ANDROID_HOME/build-tools" -name zipalign -type f | sort -V | tail -1)"
+          export PATH="$(dirname "$ZIPALIGN"):$PATH"
           tools/build-module.sh
 
       - name: Upload artifacts
