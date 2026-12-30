@@ -108,6 +108,7 @@ class PerAppScreen extends StatelessWidget {
                   ),
                   onEdit: () =>
                       _openEditor(context, controller, entry.key),
+                  onApply: () => controller.foregroundApp(entry.key),
                   onDelete: () => controller.clearProfile(entry.key),
                 ),
                 const SizedBox(height: 10),
@@ -139,6 +140,7 @@ class _ProfileTile extends StatelessWidget {
     required this.busy,
     required this.onToggle,
     required this.onEdit,
+    required this.onApply,
     required this.onDelete,
   });
 
@@ -148,6 +150,7 @@ class _ProfileTile extends StatelessWidget {
   final bool busy;
   final void Function(bool) onToggle;
   final VoidCallback onEdit;
+  final VoidCallback onApply;
   final VoidCallback onDelete;
 
   @override
@@ -183,6 +186,12 @@ class _ProfileTile extends StatelessWidget {
                       color: DashColors.accent)),
             ),
           const Spacer(),
+          if (!active)
+            TextButton.icon(
+              onPressed: busy ? null : onApply,
+              icon: const Icon(Icons.play_arrow_outlined),
+              label: const Text('Apply'),
+            ),
           TextButton.icon(
             onPressed: busy ? null : onEdit,
             icon: const Icon(Icons.edit_outlined),

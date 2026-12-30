@@ -152,6 +152,23 @@ void main() {
     controller.dispose();
   });
 
+  testWidgets('Apply sends the foreground action manually', (tester) async {
+    final sent = <String>[];
+    mockDaemon(
+      sent: sent,
+      profiles: {'com.game': {'enabled': true, 'swappiness': 60}},
+    );
+    final controller = makeController();
+    await pumpApp(tester, controller);
+
+    await tester.tap(find.text('Per-App'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Apply'));
+    await tester.pumpAndSettle();
+    expect(sent, contains('ACTION app.foreground com.game'));
+    controller.dispose();
+  });
+
   testWidgets('GPU range and GPU profile are mutually exclusive in the editor', (tester) async {
     final sent = <String>[];
     mockDaemon(sent: sent);
