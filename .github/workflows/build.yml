@@ -44,7 +44,7 @@ jobs:
           flutter pub get
           flutter analyze
           flutter test
-          flutter build apk --release
+          flutter build apk --release --target-platform android-arm64
 
       - name: Build privileged daemon for arm64 Android
         run: |

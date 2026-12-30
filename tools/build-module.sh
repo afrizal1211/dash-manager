@@ -18,6 +18,16 @@ if command -v file >/dev/null 2>&1; then
         exit 1
     }
 fi
+if command -v readelf >/dev/null 2>&1 && command -v python3 >/dev/null 2>&1; then
+    python3 - "$BIN" <<'PY'
+import subprocess, sys
+out = subprocess.check_output(['readelf', '-lW', sys.argv[1]], text=True)
+aligns = [int(line.split()[-1], 16) for line in out.splitlines()
+          if line.strip().startswith('LOAD')]
+if not aligns or min(aligns) < 16384:
+    raise SystemExit(f'ELF LOAD alignment below 16 KB: {aligns}')
+PY
+fi
 
 rm -rf "$STAGE" "$OUT" "$OUT.sha256"
 mkdir -p "$STAGE/bin" "$STAGE/app"
