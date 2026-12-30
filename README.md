@@ -20,7 +20,7 @@ against the installed app's UID.
 
 ## Install
 
-1. Flash `Dash-Manager-v0.1.0-KernelSU-Next-Magisk.zip` in KernelSU Next or
+1. Flash `Dash-Manager-0.1.0-KernelSU-Next-Magisk.zip` in KernelSU Next or
    Magisk. It installs `bin/dashd`, installs `DashManager.apk`, writes the app
    UID to `/data/adb/dash-manager/app.uid`, and starts the daemon on boot.
 2. Reboot.
