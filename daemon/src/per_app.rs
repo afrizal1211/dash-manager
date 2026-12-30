@@ -1,10 +1,9 @@
 //! Per-app profiles.
 //!
-//! A profile holds a set of controls for one foreground package.
-//! Ownership is what makes it safe: while an app's profile is active, the
-//! daemon writes the values and remembers the originals, and restores them
-//! when the app leaves. Invalid profiles are refused as a whole, never
-//! half-applied.
+//! A profile holds a set of controls for one foreground package. Ownership is
+//! what makes it safe: while an app's profile is active, the daemon writes the
+//! values, remembers the originals, and restores them when the app leaves.
+//! Invalid profiles are refused as a whole, never half-applied.
 
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -45,30 +44,30 @@ pub enum Target {
     Swappiness(u16),
 }
 
-/// What the app sends for one app.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+fn default_enabled() -> bool {
+    true
+}
+
+/// What the app stores for one package.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Profile {
+    #[serde(default = "default_enabled")]
     pub enabled: bool,
-    #[serde(default)]
-    pub touch: Option<u8>,
-    #[serde(default)]
-    pub refresh: Option<u16>,
     #[serde(default)]
     pub gpu: Option<u8>,
     #[serde(default)]
     pub gpu_range: Option<[u32; 2]>,
+    /// The big cluster (policy7) on Dash.
     #[serde(default)]
-    pub cpu: Option<BTreeMap<String, CpuCluster>>,
-    #[serde(default)]
-    pub cores: Option<u8>,
+    pub cpu_7: Option<CpuCluster>,
     #[serde(default)]
     pub brightness: Option<u8>,
     #[serde(default)]
     pub swappiness: Option<u16>,
 }
 
-/// Per-cluster CPU settings. The key is the policy number as a string.
+/// Settings for the policy7 cluster.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct CpuCluster {
@@ -94,36 +93,30 @@ impl Profile {
                 },
             ));
         }
+        if let Some(cluster) = &self.cpu_7 {
+            if let Some(name) = &cluster.governor {
+                controls.push((Control::CpuGovernor, Target::CpuGovernor(name.clone())));
+            }
+            if let Some([min, max]) = cluster.range {
+                controls.push((
+                    Control::CpuRange,
+                    Target::CpuRange {
+                        min_khz: min,
+                        max_khz: max,
+                    },
+                ));
+            }
+        }
         if let Some(level) = self.brightness {
             controls.push((Control::Brightness, Target::Brightness(level)));
         }
         if let Some(value) = self.swappiness {
             controls.push((Control::Swappiness, Target::Swappiness(value)));
         }
-        if let Some(clusters) = &self.cpu {
-            for (policy, cluster) in clusters {
-                if let Some(name) = &cluster.governor {
-                    controls.push((
-                        Control::CpuGovernor,
-                        Target::CpuGovernor(format!("{policy} {name}")),
-                    ));
-                }
-                if let Some([min, max]) = cluster.range {
-                    controls.push((
-                        Control::CpuRange,
-                        Target::CpuRange {
-                            min_khz: min,
-                            max_khz: max,
-                        },
-                    ));
-                }
-            }
-        }
         controls
     }
 
-    /// Validate every value before anything is written.
-    /// Parse one profile object.
+    /// Parse and validate one profile object.
     pub fn parse(value: &serde_json::Value) -> Result<Self, String> {
         let profile: Profile =
             serde_json::from_value(value.clone()).map_err(|error| format!("profile: {error}"))?;
@@ -131,21 +124,26 @@ impl Profile {
         Ok(profile)
     }
 
+    /// Validate every value before anything is written.
     pub fn validate(&self) -> Result<(), String> {
-        self.validate_control_shape()?;
+        // Both write the same GED nodes, so carrying both would race on one
+        // hardware resource and make restore order ambiguous.
+        if self.gpu.is_some() && self.gpu_range.is_some() {
+            return Err("gpu and gpu_range cannot both be set".into());
+        }
         for (control, target) in self.controls() {
             match (control, target) {
                 (Control::Gpu, Target::Gpu(profile)) if profile <= 3 => {}
                 (Control::Gpu, Target::Gpu(profile)) => {
                     return Err(format!("GPU profile {profile} is outside 0..=3"));
                 }
-                (Control::GpuRange, Target::GpuRange { min_hz, max_hz }) if min_hz <= max_hz => {}
+                (Control::GpuRange, Target::GpuRange { min_hz, max_hz })
+                    if min_hz <= max_hz && max_hz > 0 => {}
                 (Control::GpuRange, _) => return Err("GPU minimum is above maximum".into()),
                 (Control::CpuRange, Target::CpuRange { min_khz, max_khz })
                     if min_khz <= max_khz && max_khz > 0 => {}
                 (Control::CpuRange, _) => return Err("CPU minimum is above maximum".into()),
-                (Control::CpuGovernor, Target::CpuGovernor(name))
-                    if !name.split_whitespace().last().unwrap_or("").is_empty() => {}
+                (Control::CpuGovernor, Target::CpuGovernor(name)) if !name.is_empty() => {}
                 (Control::CpuGovernor, _) => return Err("empty CPU governor".into()),
                 (Control::Brightness, Target::Brightness(level)) if (1..=255).contains(&level) => {}
                 (Control::Brightness, _) => return Err("brightness is outside 1..=255".into()),
@@ -155,67 +153,6 @@ impl Profile {
             }
         }
         Ok(())
-    }
-
-    fn validate_control_shape(&self) -> Result<(), String> {
-        if let Some(touch) = self.touch
-            && touch > 3
-        {
-            return Err(format!("touch profile {touch} is outside 0..=3"));
-        }
-        if let Some(refresh) = self.refresh
-            && refresh > 120
-        {
-            return Err(format!("refresh {refresh} is outside 0..=120"));
-        }
-        if let Some(cores) = self.cores
-            && cores == 0
-        {
-            return Err("cores mask must keep at least one core".into());
-        }
-        Ok(())
-    }
-
-    /// Merge an update into this profile: given controls replace, absent
-    /// controls stay as they were, explicit nulls clear a control.
-    pub fn merge(&mut self, update: &Profile) {
-        self.enabled = update.enabled;
-        if let Some(value) = update.touch {
-            self.touch = Some(value);
-        }
-        if let Some(value) = update.refresh {
-            self.refresh = Some(value);
-        }
-        if let Some(value) = update.gpu {
-            self.gpu = Some(value);
-        }
-        if let Some(value) = update.gpu_range {
-            self.gpu_range = Some(value);
-        }
-        if let Some(value) = &update.cpu {
-            let clusters = self.cpu.get_or_insert_with(Default::default);
-            for (policy, update_cluster) in value {
-                let cluster = clusters.entry(policy.clone()).or_default();
-                if let Some(governor) = &update_cluster.governor {
-                    cluster.governor = Some(governor.clone());
-                }
-                if let Some(range) = update_cluster.range {
-                    cluster.range = Some(range);
-                }
-                if cluster.governor.is_none() && cluster.range.is_none() {
-                    clusters.remove(policy);
-                }
-            }
-        }
-        if let Some(value) = update.cores {
-            self.cores = Some(value);
-        }
-        if let Some(value) = update.brightness {
-            self.brightness = Some(value);
-        }
-        if let Some(value) = update.swappiness {
-            self.swappiness = Some(value);
-        }
     }
 }
 
@@ -265,7 +202,6 @@ mod tests {
 
     #[test]
     fn invalid_values_are_refused() {
-        // 300 does not fit a u8, so serde refuses it before validation runs.
         let bad_level = r#"{"profiles":{"a":{"enabled":true,"brightness":300}}}"#;
         assert!(Config::parse(bad_level).is_err());
 
@@ -292,6 +228,14 @@ mod tests {
                 .unwrap_err()
                 .contains("0..=200")
         );
+
+        let both_gpu =
+            r#"{"profiles":{"a":{"enabled":true,"gpu":2,"gpu_range":[900000,1612000000]}}}"#;
+        assert!(
+            Config::parse(both_gpu)
+                .unwrap_err()
+                .contains("cannot both be set")
+        );
     }
 
     #[test]
@@ -301,24 +245,13 @@ mod tests {
     }
 
     #[test]
-    fn cpu_clusters_are_validated_per_policy() {
-        let raw = r#"{"profiles":{"a":{"enabled":true,"cpu":{"7":{"governor":"performance","range":[1000000,3000000]}}}}}"#;
+    fn cpu_7_cluster_is_validated() {
+        let raw = r#"{"profiles":{"a":{"enabled":true,"cpu_7":{"governor":"performance","range":[1000000,3000000]}}}}"#;
         let config = Config::parse(raw).unwrap();
-        let profile = &config.profiles["a"];
-        assert_eq!(profile.controls().len(), 2);
+        assert_eq!(config.profiles["a"].controls().len(), 2);
 
-        let bad = r#"{"profiles":{"a":{"enabled":true,"cpu":{"7":{"range":[3000000,1000000]}}}}}"#;
+        let bad = r#"{"profiles":{"a":{"enabled":true,"cpu_7":{"range":[3000000,1000000]}}}}"#;
         assert!(Config::parse(bad).unwrap_err().contains("above maximum"));
-    }
-
-    #[test]
-    fn merge_keeps_controls_the_update_omits() {
-        let mut stored =
-            Profile::parse(&serde_json::json!({"enabled":true,"gpu":1,"brightness":100})).unwrap();
-        let update = Profile::parse(&serde_json::json!({"enabled":true,"brightness":200})).unwrap();
-        stored.merge(&update);
-        assert_eq!(stored.gpu, Some(1));
-        assert_eq!(stored.brightness, Some(200));
     }
 
     #[test]

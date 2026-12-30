@@ -2,12 +2,20 @@ package com.afrizal1211.dash_manager
 
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
+import io.flutter.plugin.common.EventChannel
 import io.flutter.plugin.common.MethodChannel
 
 class MainActivity : FlutterActivity() {
+    private var foregroundSink: EventChannel.EventSink? = null
+    private val foregroundListener: (String) -> Unit = { packageName ->
+        runOnUiThread { foregroundSink?.success(packageName) }
+    }
+
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
-        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "dash_manager/daemon")
+        val messenger = flutterEngine.dartExecutor.binaryMessenger
+
+        MethodChannel(messenger, "dash_manager/daemon")
             .setMethodCallHandler { call, result ->
                 when (call.method) {
                     "exchange" -> {
@@ -25,5 +33,33 @@ class MainActivity : FlutterActivity() {
                     else -> result.notImplemented()
                 }
             }
+
+        MethodChannel(messenger, "dash_manager/apps")
+            .setMethodCallHandler { call, result ->
+                when (call.method) {
+                    "list" -> result.success(AppsChannel.list(this))
+                    else -> result.notImplemented()
+                }
+            }
+
+        EventChannel(messenger, "dash_manager/foreground")
+            .setStreamHandler(object : EventChannel.StreamHandler {
+                override fun onListen(arguments: Any?, events: EventChannel.EventSink) {
+                    foregroundSink = events
+                    ForegroundDetectorService.listener = foregroundListener
+                    ForegroundDetectorService.lastPackage?.let(events::success)
+                }
+
+                override fun onCancel(arguments: Any?) {
+                    ForegroundDetectorService.listener = null
+                    foregroundSink = null
+                }
+            })
+    }
+
+    override fun onDestroy() {
+        ForegroundDetectorService.listener = null
+        foregroundSink = null
+        super.onDestroy()
     }
 }

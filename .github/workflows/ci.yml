@@ -27,7 +27,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: shellcheck --version
-      - run: shellcheck -x module/*.sh
+      - run: shellcheck -x module/*.sh tools/*.sh
 
   flutter:
     name: Flutter app

@@ -8,7 +8,6 @@ DASH_LOG_OLD="$DASH_ROOT/backend.log.1"
 DASH_UID_FILE="$DASH_ROOT/app.uid"
 DASH_PACKAGE=com.afrizal1211.dashmanager
 
-# Wait for the package manager to finish booting before resolving the app.
 until [ "$(getprop sys.boot_completed)" = "1" ]; do
     sleep 1
 done
@@ -22,14 +21,17 @@ if [ -f "$DASH_LOG" ]; then
     mv -f "$DASH_LOG" "$DASH_LOG_OLD" 2>/dev/null
 fi
 
-# The daemon refuses every peer but the installed app's UID (and root).
-DASH_UID="$(stat -c %u "/data/data/$DASH_PACKAGE" 2>/dev/null)"
+# The daemon refuses every peer but this UID (and root).
+DASH_UID="$(cat "$DASH_UID_FILE" 2>/dev/null)"
+if [ -z "$DASH_UID" ]; then
+    DASH_UID="$(stat -c %u "/data/data/$DASH_PACKAGE" 2>/dev/null)"
+fi
 if [ -z "$DASH_UID" ]; then
     echo "dashd: $DASH_PACKAGE is not installed; the socket stays closed" >> "$DASH_LOG"
     exit 1
 fi
 printf '%s\n' "$DASH_UID" > "$DASH_UID_FILE"
-chmod 0600 "$DASH_UID_FILE"
+chmod 0600 "$DASH_UID_FILE" 2>/dev/null
 
 if [ ! -x "$DASH_DAEMON" ]; then
     echo "dashd: missing $DASH_DAEMON" >> "$DASH_LOG"

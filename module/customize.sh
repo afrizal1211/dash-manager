@@ -29,11 +29,31 @@ case "$DASH_PRODUCT $DASH_VENDOR" in
 esac
 
 [ -f "$MODPATH/bin/dashd" ] || abort "! Missing Dash Manager daemon"
+[ -f "$MODPATH/app/DashManager.apk" ] || abort "! Missing Dash Manager APK"
+[ -x /system/bin/pm ] || abort "! Android package manager is unavailable"
 
 set_perm "$MODPATH" 0 0 0755
 set_perm "$MODPATH/bin" 0 0 0755
 set_perm "$MODPATH/bin/dashd" 0 0 0755
+set_perm "$MODPATH/app" 0 0 0755
+set_perm "$MODPATH/app/DashManager.apk" 0 0 0644
+
+ui_print "- Installing Dash Manager app"
+pm install -r "$MODPATH/app/DashManager.apk" || abort "! APK installation failed"
+
+DASH_STATE=/data/adb/dash-manager
+umask 077
+mkdir -p "$DASH_STATE"
+chmod 0700 "$DASH_STATE" 2>/dev/null
+DASH_UID="$(stat -c %u /data/data/com.afrizal1211.dashmanager 2>/dev/null)"
+if [ -n "$DASH_UID" ]; then
+    printf '%s\n' "$DASH_UID" > "$DASH_STATE/app.uid"
+    chmod 0600 "$DASH_STATE/app.uid" 2>/dev/null
+else
+    ui_print "! Could not resolve app UID; service.sh will retry after boot"
+fi
 
 ui_print "- Device: $DASH_PRODUCT"
 ui_print "- Daemon installed: bin/dashd"
-ui_print "- Install the Dash Manager app, open it once, then reboot."
+ui_print "- Enable the Dash Manager accessibility service for per-app profiles."
+ui_print "- Reboot to start the daemon."

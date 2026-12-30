@@ -19,8 +19,11 @@ android {
         applicationId = "com.afrizal1211.dashmanager"
         // You can update the following values to match your application needs.
         // For more information, see: https://flutter.dev/to/review-gradle-config.
-        minSdk = flutter.minSdkVersion
+        minSdk = 31
         targetSdk = flutter.targetSdkVersion
+        ndk {
+            abiFilters += listOf("arm64-v8a")
+        }
         versionCode = flutter.versionCode
         versionName = flutter.versionName
     }

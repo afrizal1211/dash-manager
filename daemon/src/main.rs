@@ -10,9 +10,6 @@ use std::io::{BufRead, BufReader, Write};
 use std::os::linux::net::SocketAddrExt;
 use std::os::unix::net::{SocketAddr, UnixListener, UnixStream};
 
-/// The state directory the root module installs.
-const STATE_DIR: &str = "/data/adb/dash-manager";
-
 /// The UID of the Dash Manager app. The module writes it next to the state.
 const APP_UID_FILE: &str = "app.uid";
 
@@ -70,8 +67,8 @@ fn request(line: &str) -> Result<(), String> {
 }
 
 fn serve() -> Result<(), String> {
-    let state = std::path::Path::new(STATE_DIR);
-    std::fs::create_dir_all(state).map_err(|error| format!("{}: {error}", state.display()))?;
+    let state = dash_manager_daemon::store::state_dir();
+    std::fs::create_dir_all(&state).map_err(|error| format!("{}: {error}", state.display()))?;
     // Held for the life of the daemon: a second instance exits instead of
     // unlinking the live socket and writing the same nodes.
     let _lock = dash_manager_daemon::lock::acquire(&state.join("dashd.lock"))?;
@@ -148,7 +145,7 @@ fn peer_uid(stream: &UnixStream) -> Result<u32, String> {
 }
 
 fn allowed_uid() -> Result<u32, String> {
-    std::fs::read_to_string(std::path::Path::new(STATE_DIR).join(APP_UID_FILE))
+    std::fs::read_to_string(dash_manager_daemon::store::state_dir().join(APP_UID_FILE))
         .map_err(|error| format!("read {APP_UID_FILE}: {error}"))?
         .trim()
         .parse()

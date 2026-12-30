@@ -11,6 +11,7 @@ use crate::memory;
 use crate::node;
 use crate::per_app::{Control, Profile, Target};
 use crate::protocol;
+use crate::store;
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -22,9 +23,17 @@ pub enum Original {
     Text(String),
 }
 
+/// Who asked for the current value.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Owner {
+    Global,
+    App,
+}
+
 /// A control the daemon currently owns.
 #[derive(Clone, Debug)]
 struct Owned {
+    owner: Owner,
     original: Original,
     applied: Target,
 }
@@ -95,47 +104,71 @@ impl Service {
         self.owned.keys().map(|control| control.name()).collect()
     }
 
-    fn install_original(&mut self, control: Control, original: Original) {
+    fn install_original(&mut self, control: Control, original: Original, owner: Owner) {
         self.owned.entry(control).or_insert(Owned {
+            owner,
             original,
             applied: Target::Gpu(0),
         });
     }
 
     /// Apply one control, remembering the original first.
-    pub fn apply(&mut self, control: Control, target: Target) -> Result<(), String> {
+    pub fn apply(&mut self, control: Control, target: Target, owner: Owner) -> Result<(), String> {
         validate_control(&control, &target)?;
+        // When a profile takes over a control a global write held, release the
+        // global value first so the profile's original is the real device
+        // value, not the global override.
+        if owner == Owner::App
+            && self
+                .owned
+                .get(&control)
+                .is_some_and(|entry| entry.owner == Owner::Global)
+        {
+            self.release(control)?;
+        }
 
         match (&control, &target) {
             (Control::Swappiness, Target::Swappiness(value)) => {
-                self.install_original(control, Original::Text(memory::swappiness()?.to_string()));
+                self.install_original(
+                    control,
+                    Original::Text(memory::swappiness()?.to_string()),
+                    owner,
+                );
                 memory::set_swappiness(i64::from(*value))?;
             }
             (Control::Brightness, Target::Brightness(level)) => {
-                self.install_original(control, Original::Text(display::level()?.to_string()));
+                self.install_original(
+                    control,
+                    Original::Text(display::level()?.to_string()),
+                    owner,
+                );
                 display::set_level(i64::from(*level))?;
             }
             (Control::GpuRange, Target::GpuRange { min_hz, max_hz }) => {
                 let (floor, ceiling) = crate::gpu::live()?;
-                self.install_original(control, Original::Text(format!("{floor} {ceiling}")));
+                self.install_original(control, Original::Text(format!("{floor} {ceiling}")), owner);
                 crate::gpu::apply_range(*min_hz, *max_hz)?;
             }
             (Control::CpuRange, Target::CpuRange { min_khz, max_khz }) => {
                 let cluster = Cluster::read(7)?;
                 let live_min = node::read_number(&dash::policy_dir(7).join("scaling_min_freq"))?;
                 let live_max = node::read_number(&dash::policy_dir(7).join("scaling_max_freq"))?;
-                self.install_original(control, Original::Text(format!("{live_min} {live_max}")));
+                self.install_original(
+                    control,
+                    Original::Text(format!("{live_min} {live_max}")),
+                    owner,
+                );
                 cluster.apply_range(i64::from(*min_khz), i64::from(*max_khz))?;
             }
             (Control::CpuGovernor, Target::CpuGovernor(name)) => {
                 let cluster = Cluster::read(7)?;
                 let live = node::read(&dash::policy_dir(7).join("scaling_governor"))?;
-                self.install_original(control, Original::Text(live));
+                self.install_original(control, Original::Text(live), owner);
                 cluster.apply_governor(name)?;
             }
             (Control::Gpu, Target::Gpu(profile)) => {
                 let (floor, ceiling) = crate::gpu::live()?;
-                self.install_original(control, Original::Text(format!("{floor} {ceiling}")));
+                self.install_original(control, Original::Text(format!("{floor} {ceiling}")), owner);
                 if *profile == 0 {
                     crate::gpu::release()?;
                 } else {
@@ -213,17 +246,24 @@ impl Service {
         Ok(())
     }
 
-    /// Release every owned control, continuing after an error so one bad node
-    /// cannot trap the rest of the device.
-    pub fn release_all(&mut self) -> Vec<String> {
-        let controls: Vec<Control> = self.owned.keys().copied().collect();
+    /// Release owned controls, continuing after an error so one bad node
+    /// cannot trap the rest of the device. `None` releases all owners.
+    pub fn release_all(&mut self, owner: Option<Owner>) -> Vec<String> {
+        let controls: Vec<Control> = self
+            .owned
+            .iter()
+            .filter(|(_, entry)| owner.is_none_or(|wanted| entry.owner == wanted))
+            .map(|(control, _)| *control)
+            .collect();
         let mut errors = Vec::new();
         for control in controls {
             if let Err(error) = self.release(control) {
                 errors.push(error);
             }
         }
-        self.active_app = None;
+        if owner.is_none_or(|wanted| wanted == Owner::App) {
+            self.active_app = None;
+        }
         errors
     }
 }
@@ -233,18 +273,106 @@ pub fn global_write_allowed(owned: &[&str], control: &str) -> bool {
     !owned.contains(&control)
 }
 
-/// Switch the service's active per-app profile.
-pub fn activate(package: &str, profile: &Profile) -> Result<(), String> {
-    if !profile.enabled {
-        return Err(format!("{package}: profile is disabled"));
+impl Service {
+    /// Apply one control only if no active per-app profile owns it.
+    fn apply_global(&mut self, control: Control, target: Target) -> Result<(), String> {
+        if self.active_app.is_some() && self.owned.contains_key(&control) {
+            return Err(format!(
+                "{} is owned by the active per-app profile",
+                control.name()
+            ));
+        }
+        self.apply(control, target, Owner::Global)
     }
-    profile.validate()?;
-    let mut service = service();
-    for (control, target) in profile.controls() {
-        service.apply(control, target)?;
+
+    /// Leave the current app (restoring app-owned controls), then apply the
+    /// given package's profile if it is enabled. A failed apply rolls back
+    /// every control already written so no profile is half-applied.
+    fn foreground(&mut self, package: &str) -> Result<(), String> {
+        let errors = self.release_all(Some(Owner::App));
+        let config = store::load()?;
+        let Some(profile) = config.profiles.get(package) else {
+            return Ok(());
+        };
+        if !profile.enabled {
+            return Ok(());
+        }
+        profile.validate()?;
+        for (control, target) in profile.controls() {
+            if let Err(error) = self.apply(control, target, Owner::App) {
+                let rollback = self.release_all(Some(Owner::App));
+                return Err(format!(
+                    "{package}: {error} (rollback errors: {:?})",
+                    rollback
+                ));
+            }
+        }
+        self.active_app = Some(package.to_string());
+        if errors.is_empty() {
+            Ok(())
+        } else {
+            Err(format!("restore errors: {errors:?}"))
+        }
     }
-    service.active_app = Some(package.to_string());
-    Ok(())
+
+    /// Save or replace one package's profile. If it is already in the
+    /// foreground, apply the new profile immediately. A rejected config or a
+    /// failed apply leaves the previously stored profile and hardware intact.
+    fn set_profile(&mut self, package: &str, profile: Profile) -> Result<(), String> {
+        profile.validate()?;
+        let mut config = store::load()?;
+        let previous = config.profiles.insert(package.to_string(), profile.clone());
+        if let Err(error) = store::save(&config) {
+            match previous {
+                Some(old) => {
+                    config.profiles.insert(package.to_string(), old);
+                }
+                None => {
+                    config.profiles.remove(package);
+                }
+            }
+            return Err(error);
+        }
+        let is_active = self.active_app.as_deref() == Some(package);
+        let apply_error = if is_active {
+            self.foreground(package).err()
+        } else {
+            None
+        };
+        if let Some(error) = apply_error {
+            // The config was saved, but the hardware did not accept it.
+            // Restore the previous config so stored intent matches the
+            // device, then report the failure.
+            let mut config = store::load()?;
+            match previous {
+                Some(old) => {
+                    config.profiles.insert(package.to_string(), old);
+                }
+                None => {
+                    config.profiles.remove(package);
+                }
+            }
+            store::save(&config)?;
+            return Err(error);
+        }
+        Ok(())
+    }
+
+    /// Remove a package's profile and restore it if it is foreground.
+    fn clear_profile(&mut self, package: &str) -> Result<bool, String> {
+        let mut config = store::load()?;
+        let Some(previous) = config.profiles.remove(package) else {
+            return Ok(false);
+        };
+        if let Err(error) = store::save(&config) {
+            config.profiles.insert(package.to_string(), previous);
+            return Err(error);
+        }
+        if self.active_app.as_deref() == Some(package) {
+            self.release_all(Some(Owner::App));
+        }
+        Ok(true)
+    }
 }
 
 /// Dispatch one request line and return one answer line.
@@ -304,6 +432,18 @@ fn get(target: &str) -> Result<Value, String> {
             "supported": Path::new(dash::FPSGO_ENABLE).exists(),
             "enabled": node::read_number(Path::new(dash::FPSGO_ENABLE)).ok(),
         })),
+        "app.profiles" => Ok(json!({"profiles": store::load()?.profiles})),
+        "settings" => {
+            let (min_hz, max_hz) = crate::gpu::live()?;
+            Ok(json!({
+                "swappiness": memory::swappiness()?,
+                "brightness": display::level()?,
+                "gpu": {"minHz": min_hz, "maxHz": max_hz},
+                "fpsgo": node::read_number(Path::new(dash::FPSGO_ENABLE)).ok(),
+                "owned": service.owned_names(),
+                "activeApp": service.active_app,
+            }))
+        }
         other => Err(format!("unknown target {other}")),
     }
 }
@@ -319,7 +459,7 @@ fn set(rest: &str) -> Result<Value, String> {
                 .trim()
                 .parse()
                 .map_err(|_| "swappiness must be an integer".to_string())?;
-            service.apply(Control::Swappiness, Target::Swappiness(value))?;
+            service.apply_global(Control::Swappiness, Target::Swappiness(value))?;
             Ok(json!({"swappiness": value}))
         }
         "brightness" => {
@@ -327,7 +467,7 @@ fn set(rest: &str) -> Result<Value, String> {
                 .trim()
                 .parse()
                 .map_err(|_| "brightness must be an integer".to_string())?;
-            service.apply(Control::Brightness, Target::Brightness(level))?;
+            service.apply_global(Control::Brightness, Target::Brightness(level))?;
             Ok(json!({"brightness": level}))
         }
         "gpu.range" => {
@@ -337,7 +477,7 @@ fn set(rest: &str) -> Result<Value, String> {
             }
             let min_hz: u64 = parts[0].parse().map_err(|_| "bad minimum".to_string())?;
             let max_hz: u64 = parts[1].parse().map_err(|_| "bad maximum".to_string())?;
-            service.apply(Control::GpuRange, Target::GpuRange { min_hz, max_hz })?;
+            service.apply_global(Control::GpuRange, Target::GpuRange { min_hz, max_hz })?;
             Ok(json!({"minHz": min_hz, "maxHz": max_hz}))
         }
         "cpu.range" => {
@@ -351,7 +491,7 @@ fn set(rest: &str) -> Result<Value, String> {
             }
             let min_khz: u32 = parts[1].parse().map_err(|_| "bad minimum".to_string())?;
             let max_khz: u32 = parts[2].parse().map_err(|_| "bad maximum".to_string())?;
-            service.apply(Control::CpuRange, Target::CpuRange { min_khz, max_khz })?;
+            service.apply_global(Control::CpuRange, Target::CpuRange { min_khz, max_khz })?;
             Ok(json!({"policy": policy, "minKHz": min_khz, "maxKHz": max_khz}))
         }
         "cpu.governor" => {
@@ -364,7 +504,7 @@ fn set(rest: &str) -> Result<Value, String> {
                 return Err("only policy7 is wired for CPU governor".into());
             }
             let name = parts[1].to_string();
-            service.apply(Control::CpuGovernor, Target::CpuGovernor(name.clone()))?;
+            service.apply_global(Control::CpuGovernor, Target::CpuGovernor(name.clone()))?;
             Ok(json!({"policy": policy, "governor": name}))
         }
         "fpsgo" => {
@@ -381,23 +521,36 @@ fn set(rest: &str) -> Result<Value, String> {
                 .trim()
                 .parse()
                 .map_err(|_| "gpu profile must be 0..=3".to_string())?;
-            service.apply(Control::Gpu, Target::Gpu(profile))?;
+            service.apply_global(Control::Gpu, Target::Gpu(profile))?;
             Ok(json!({"profile": profile}))
+        }
+        "app.profile" => {
+            let request: Value =
+                serde_json::from_str(value).map_err(|error| format!("app.profile: {error}"))?;
+            let package = request
+                .get("package")
+                .and_then(Value::as_str)
+                .filter(|name| !name.is_empty())
+                .ok_or_else(|| "app.profile needs a package".to_string())?;
+            let profile = Profile::parse(
+                request
+                    .get("profile")
+                    .ok_or_else(|| "app.profile needs a profile".to_string())?,
+            )?;
+            service.set_profile(package, profile.clone())?;
+            Ok(json!({"package": package, "profile": profile}))
         }
         other => Err(format!("unknown setting {other}")),
     }
 }
 
 fn action(name: &str) -> Result<Value, String> {
-    match name {
-        "release.all" => {
+    let (command, argument) = name.split_once(' ').unwrap_or((name, ""));
+    let argument = argument.trim();
+    match command {
+        "release.all" | "service.disable" => {
             let mut service = service();
-            let errors = service.release_all();
-            Ok(json!({"released": true, "errors": errors}))
-        }
-        "service.disable" => {
-            let mut service = service();
-            let errors = service.release_all();
+            let errors = service.release_all(None);
             Ok(json!({"released": true, "errors": errors}))
         }
         "selftest" => Ok(json!({
@@ -406,6 +559,27 @@ fn action(name: &str) -> Result<Value, String> {
             "cpuPolicies": dash::CPU_POLICIES.len(),
             "backlightMaxRaw": display::max_raw()?,
         })),
+        "app.foreground" => {
+            if argument.is_empty() || argument.len() > 256 {
+                return Err("app.foreground needs a package".into());
+            }
+            let mut service = service();
+            service.foreground(argument)?;
+            Ok(json!({"activeApp": service.active_app, "owned": service.owned_names()}))
+        }
+        "app.leave" => {
+            let mut service = service();
+            let errors = service.release_all(Some(Owner::App));
+            Ok(json!({"activeApp": service.active_app, "errors": errors}))
+        }
+        "app.clear" => {
+            if argument.is_empty() || argument.len() > 256 {
+                return Err("app.clear needs a package".into());
+            }
+            let mut service = service();
+            let removed = service.clear_profile(argument)?;
+            Ok(json!({"package": argument, "removed": removed}))
+        }
         other => Err(format!("unknown action {other}")),
     }
 }
@@ -440,5 +614,109 @@ mod tests {
     fn the_daemon_identifies_the_device() {
         let answer = handle("GET daemon");
         assert!(answer.contains(r#""device":"dash""#), "{answer}");
+    }
+
+    /// Tests that touch the config file run under a shared lock because the
+    /// state directory override is a process-wide environment variable.
+    fn test_state_dir(name: &str) -> (std::sync::MutexGuard<'static, ()>, std::path::PathBuf) {
+        static LOCK: std::sync::OnceLock<Mutex<()>> = std::sync::OnceLock::new();
+        let guard = LOCK.get_or_init(|| Mutex::new(())).lock().unwrap();
+        let dir = std::env::temp_dir().join(format!("dash-service-{}-{name}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        // SAFETY: the lock above serializes every reader and writer of the
+        // override within this test binary.
+        unsafe { std::env::set_var("DASH_MANAGER_STATE_DIR", &dir) };
+        (guard, dir)
+    }
+
+    #[test]
+    fn a_per_app_profile_is_saved_updated_and_cleared() {
+        let (_guard, dir) = test_state_dir("profiles");
+        let answer = handle(
+            r#"SET app.profile {"package":"com.game","profile":{"enabled":true,"swappiness":60}}"#,
+        );
+        assert!(answer.starts_with("OK "), "{answer}");
+        assert!(store::path().exists());
+
+        let listed = handle("GET app.profiles");
+        assert!(listed.contains(r#""com.game""#), "{listed}");
+
+        let updated = handle(
+            r#"SET app.profile {"package":"com.game","profile":{"enabled":false,"swappiness":80}}"#,
+        );
+        assert!(updated.starts_with("OK "), "{updated}");
+        let config = store::load().unwrap();
+        assert!(!config.profiles["com.game"].enabled);
+        assert_eq!(config.profiles["com.game"].swappiness, Some(80));
+
+        let cleared = handle("ACTION app.clear com.game");
+        assert!(cleared.contains(r#""removed":true"#), "{cleared}");
+        assert!(store::load().unwrap().profiles.is_empty());
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn an_invalid_app_profile_is_refused_without_saving() {
+        let (_guard, dir) = test_state_dir("invalid");
+        let answer = handle(
+            r#"SET app.profile {"package":"com.game","profile":{"enabled":true,"brightness":0}}"#,
+        );
+        assert!(answer.starts_with("ERR "), "{answer}");
+        assert!(!store::path().exists());
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn a_corrupt_profiles_file_is_reported() {
+        let (_guard, dir) = test_state_dir("corrupt");
+        std::fs::write(store::path(), "{broken").unwrap();
+        let answer = handle("GET app.profiles");
+        assert!(answer.starts_with("ERR "), "{answer}");
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn an_active_profile_owns_only_its_controls() {
+        let mut service = Service {
+            owned: BTreeMap::from([
+                (
+                    Control::Swappiness,
+                    Owned {
+                        owner: Owner::App,
+                        original: Original::Text("100".into()),
+                        applied: Target::Swappiness(60),
+                    },
+                ),
+                (
+                    Control::Brightness,
+                    Owned {
+                        owner: Owner::App,
+                        original: Original::Text("120".into()),
+                        applied: Target::Brightness(200),
+                    },
+                ),
+            ]),
+            active_app: Some("com.game".into()),
+        };
+        assert!(
+            service
+                .apply_global(Control::Swappiness, Target::Swappiness(90))
+                .unwrap_err()
+                .contains("owned")
+        );
+        assert!(
+            service
+                .apply_global(Control::Brightness, Target::Brightness(90))
+                .unwrap_err()
+                .contains("owned")
+        );
+        assert_eq!(
+            service.owned_mask(),
+            control_bit(&Control::Swappiness) | control_bit(&Control::Brightness)
+        );
+        let names = service.owned_names();
+        assert!(!global_write_allowed(&names, "swappiness"));
+        assert!(!global_write_allowed(&names, "brightness"));
+        assert!(global_write_allowed(&names, "gpu"));
     }
 }

@@ -1,0 +1,210 @@
+import 'dart:convert';
+
+import 'package:dash_manager/main.dart';
+import 'package:dash_manager/src/android_daemon_transport.dart';
+import 'package:dash_manager/src/controller.dart';
+import 'package:dash_manager/src/daemon_client.dart';
+import 'package:dash_manager/src/ui.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_test/flutter_test.dart';
+
+const _daemon = MethodChannel('dash_manager/daemon');
+
+Map<String, dynamic> _settings({
+  int swappiness = 100,
+  int brightness = 128,
+  int minHz = 338000000,
+  int maxHz = 1612000000,
+  String? activeApp,
+  List<String> owned = const [],
+}) =>
+    {
+      'swappiness': swappiness,
+      'brightness': brightness,
+      'gpu': {'minHz': minHz, 'maxHz': maxHz},
+      'fpsgo': 1,
+      'owned': owned,
+      'activeApp': activeApp,
+    };
+
+Map<String, dynamic> _cpu() => {
+      'clusters': {
+        '0': {
+          'minKHz': 339000,
+          'maxKHz': 2400000,
+          'governors': ['sugov_ext', 'performance']
+        },
+        '4': {
+          'minKHz': 622000,
+          'maxKHz': 3300000,
+          'governors': ['sugov_ext', 'performance']
+        },
+        '7': {
+          'minKHz': 798000,
+          'maxKHz': 3730000,
+          'governors': ['sugov_ext', 'performance', 'powersave']
+        },
+      }
+    };
+
+Map<String, dynamic> _memory() => {
+      'swappiness': 100,
+      'zramSize': 12884901888,
+      'zramAlgorithm': 'lz4',
+      'zramAlgorithms': ['lzo', 'lz4', 'zstd'],
+    };
+
+void mockDaemon({
+  Map<String, dynamic> settings = const {},
+  Map<String, dynamic> profiles = const {},
+  List<String>? sent,
+  String Function(String line)? override,
+}) {
+  final defaults = <String, String>{
+    'GET settings': 'OK ${jsonEncode(_settings()..addAll(settings))}',
+    'GET cpu': 'OK ${jsonEncode(_cpu())}',
+    'GET memory': 'OK ${jsonEncode(_memory())}',
+    'GET app.profiles': 'OK ${jsonEncode({'profiles': profiles})}',
+  };
+  TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+      .setMockMethodCallHandler(_daemon, (call) async {
+    final line = call.arguments['line'] as String;
+    if (sent case final List<String> log) {
+      log.add(line);
+    }
+    return override?.call(line) ?? defaults[line] ?? 'ERR unexpected $line';
+  });
+}
+
+Future<void> pumpApp(WidgetTester tester, DashController controller) async {
+  await tester.pumpWidget(MaterialApp(
+    theme: dashTheme(),
+    home: DashManagerApp(controller: controller),
+  ));
+  await tester.pumpAndSettle();
+}
+
+DashController makeController() =>
+    DashController(DaemonClient(AndroidDaemonTransport(_daemon)));
+
+void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+
+  testWidgets('overview shows live daemon state', (tester) async {
+    mockDaemon(settings: {'brightness': 200, 'activeApp': 'com.game'});
+    final controller = makeController();
+    await pumpApp(tester, controller);
+
+    expect(find.text('Dash Manager'), findsOneWidget);
+    expect(find.text('Connected'), findsOneWidget);
+    expect(find.text('com.game'), findsOneWidget);
+    expect(find.textContaining('200'), findsWidgets);
+    expect(find.text('lz4'), findsOneWidget);
+    controller.dispose();
+  });
+
+  testWidgets('daemon errors are surfaced in the UI', (tester) async {
+    mockDaemon(
+      override: (line) => line.startsWith('GET') ? 'ERR daemon offline' : 'OK {}',
+    );
+    final controller = makeController();
+    await pumpApp(tester, controller);
+
+    expect(find.text('daemon offline'), findsOneWidget);
+    controller.dispose();
+  });
+
+  testWidgets('per-app tab lists stored profiles and saves an update', (tester) async {
+    final sent = <String>[];
+    mockDaemon(
+      sent: sent,
+      profiles: {
+        'com.game': {
+          'enabled': true,
+          'gpu': 2,
+          'swappiness': 60,
+        }
+      },
+    );
+    final controller = makeController();
+    await pumpApp(tester, controller);
+
+    await tester.tap(find.text('Per-App'));
+    await tester.pumpAndSettle();
+    expect(find.text('com.game'), findsWidgets);
+    expect(find.textContaining('Swappiness 60'), findsOneWidget);
+
+    await tester.tap(find.text('Edit'));
+    await tester.pumpAndSettle();
+    expect(find.text('Edit com.game'), findsOneWidget);
+
+    await tester.tap(find.text('Save & apply'));
+    await tester.pumpAndSettle();
+
+    final profileWrite = sent.where((line) => line.startsWith('SET app.profile '));
+    expect(profileWrite, hasLength(1));
+    final payload = jsonDecode(profileWrite.first.substring('SET app.profile '.length))
+        as Map<String, dynamic>;
+    expect(payload['package'], 'com.game');
+    expect((payload['profile'] as Map<String, dynamic>)['gpu'], 2);
+    expect((payload['profile'] as Map<String, dynamic>)['swappiness'], 60);
+    controller.dispose();
+  });
+
+  testWidgets('GPU range and GPU profile are mutually exclusive in the editor', (tester) async {
+    final sent = <String>[];
+    mockDaemon(sent: sent);
+    final controller = makeController();
+    await pumpApp(tester, controller);
+
+    await tester.tap(find.text('Per-App'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Add'));
+    await tester.pumpAndSettle();
+
+    await tester.enterText(find.byType(TextField).first, 'com.game');
+    final switches = find.byType(Switch);
+    await tester.tap(switches.at(1)); // GPU profile
+    await tester.pumpAndSettle();
+    await tester.tap(switches.at(2)); // GPU range clears GPU profile
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('Save & apply'));
+    await tester.pumpAndSettle();
+
+    final writes = sent.where((line) => line.startsWith('SET app.profile '));
+    expect(writes, hasLength(1));
+    final payload = jsonDecode(writes.first.substring('SET app.profile '.length))
+        as Map<String, dynamic>;
+    final profile = payload['profile'] as Map<String, dynamic>;
+    expect(profile.containsKey('gpu'), isFalse);
+    expect(profile.containsKey('gpu_range'), isTrue);
+    controller.dispose();
+  });
+
+  testWidgets('performance and system tabs reach the daemon', (tester) async {
+    final sent = <String>[];
+    mockDaemon(sent: sent);
+    final controller = makeController();
+    await pumpApp(tester, controller);
+
+    await tester.tap(find.text('Performance'));
+    await tester.pumpAndSettle();
+    expect(find.text('GPU profile'), findsOneWidget);
+    await tester.tap(find.text('Max'));
+    await tester.pumpAndSettle();
+    expect(sent, contains('SET gpu.profile 2'));
+
+    await tester.tap(find.text('System'));
+    await tester.pumpAndSettle();
+    expect(find.text('Kernel swappiness'), findsOneWidget);
+    await tester.scrollUntilVisible(
+      find.text('ZRAM'),
+      200,
+      scrollable: find.byType(Scrollable).last,
+    );
+    expect(find.text('ZRAM'), findsOneWidget);
+    controller.dispose();
+  });
+}
