@@ -19,8 +19,11 @@ class AppProfileData {
     this.enabled = true,
     this.gpu,
     this.gpuRange,
+    this.gpuGovernor,
     this.cpu7Governor,
     this.cpu7Range,
+    this.cpuOnline,
+    this.ufsScheduler,
     this.brightness,
     this.swappiness,
   });
@@ -28,8 +31,11 @@ class AppProfileData {
   final bool enabled;
   final int? gpu;
   final List<int>? gpuRange;
+  final String? gpuGovernor;
   final String? cpu7Governor;
   final List<int>? cpu7Range;
+  final List<int>? cpuOnline;
+  final String? ufsScheduler;
   final int? brightness;
   final int? swappiness;
 
@@ -41,10 +47,15 @@ class AppProfileData {
       gpuRange: (json['gpu_range'] as List?)
           ?.map((value) => (value as num).toInt())
           .toList(),
+      gpuGovernor: json['gpu_governor'] as String?,
       cpu7Governor: cpu?['governor'] as String?,
       cpu7Range: (cpu?['range'] as List?)
           ?.map((value) => (value as num).toInt())
           .toList(),
+      cpuOnline: (json['cpu_online'] as List?)
+          ?.map((value) => (value as num).toInt())
+          .toList(),
+      ufsScheduler: json['ufs_scheduler'] as String?,
       brightness: (json['brightness'] as num?)?.toInt(),
       swappiness: (json['swappiness'] as num?)?.toInt(),
     );
@@ -54,12 +65,15 @@ class AppProfileData {
     final map = <String, dynamic>{'enabled': enabled};
     if (gpu != null) map['gpu'] = gpu;
     if (gpuRange != null) map['gpu_range'] = gpuRange;
+    if (gpuGovernor != null) map['gpu_governor'] = gpuGovernor;
     if (cpu7Governor != null || cpu7Range != null) {
       map['cpu_7'] = <String, dynamic>{
         if (cpu7Governor != null) 'governor': cpu7Governor,
         if (cpu7Range != null) 'range': cpu7Range,
       };
     }
+    if (cpuOnline != null) map['cpu_online'] = cpuOnline;
+    if (ufsScheduler != null) map['ufs_scheduler'] = ufsScheduler;
     if (brightness != null) map['brightness'] = brightness;
     if (swappiness != null) map['swappiness'] = swappiness;
     return map;
@@ -68,10 +82,32 @@ class AppProfileData {
   bool get isEmpty =>
       gpu == null &&
       gpuRange == null &&
+      gpuGovernor == null &&
       cpu7Governor == null &&
       cpu7Range == null &&
+      cpuOnline == null &&
+      ufsScheduler == null &&
       brightness == null &&
       swappiness == null;
+}
+
+/// The cpufreq policy groups that lose their directory when every member is
+/// offline. Policy0 always keeps core 0 online, so cpu1..cpu3 are free.
+const cpuPolicyGroups = [
+  [4, 5, 6],
+  [7],
+];
+
+/// Whether taking [core] offline still leaves one core of every policy on.
+bool canTakeCoreOffline(List<int> online, int core) {
+  for (final group in cpuPolicyGroups) {
+    if (!group.contains(core)) continue;
+    final others = group.where(
+      (other) => other != core && online.contains(other),
+    );
+    if (others.isEmpty) return false;
+  }
+  return true;
 }
 
 /// Shared state for all screens.
@@ -89,9 +125,8 @@ class DashController extends ChangeNotifier {
   bool busy = false;
   bool connected = false;
 
-  List<String> get owned => (settings['owned'] as List?)
-          ?.map((value) => value.toString())
-          .toList() ??
+  List<String> get owned =>
+      (settings['owned'] as List?)?.map((value) => value.toString()).toList() ??
       const [];
 
   String? get activeApp => settings['activeApp'] as String?;
@@ -105,6 +140,32 @@ class DashController extends ChangeNotifier {
 
   int? get fpsgo => (settings['fpsgo'] as num?)?.toInt();
 
+  String? get gpuGovernor => settings['gpuGovernor'] as String?;
+
+  String? get ufsScheduler => settings['ufsScheduler'] as String?;
+
+  /// The cores the kernel reports online, for cpu1..cpu7, in order.
+  List<bool> get coresOnline =>
+      (cpu['coresOnline'] as List?)?.map((value) => value == true).toList() ??
+      const [];
+
+  /// The UFS schedulers the kernel publishes.
+  List<String> get ufsChoices =>
+      (ufsSchedulers['schedulers'] as List?)
+          ?.map((value) => value.toString())
+          .toList() ??
+      const [];
+
+  Map<String, dynamic> ufsSchedulers = const {};
+  Map<String, dynamic> gpuDetail = const {};
+
+  /// The GPU governors the Mali driver publishes.
+  List<String> get gpuGovernors =>
+      (gpuDetail['governors'] as List?)
+          ?.map((value) => value.toString())
+          .toList() ??
+      const [];
+
   /// Read all live state in parallel.
   Future<void> refresh() async {
     final results = await Future.wait([
@@ -112,6 +173,8 @@ class DashController extends ChangeNotifier {
       client.request('GET', 'cpu'),
       client.request('GET', 'memory'),
       client.request('GET', 'app.profiles'),
+      client.request('GET', 'ufs'),
+      client.request('GET', 'gpu'),
     ]);
     for (final result in results) {
       if (result case DaemonError(:final message)) {
@@ -121,11 +184,18 @@ class DashController extends ChangeNotifier {
         return;
       }
     }
-    settings = (results[0] as DaemonOk).value as Map<String, dynamic>? ?? const {};
+    settings =
+        (results[0] as DaemonOk).value as Map<String, dynamic>? ?? const {};
     cpu = (results[1] as DaemonOk).value as Map<String, dynamic>? ?? const {};
-    memory = (results[2] as DaemonOk).value as Map<String, dynamic>? ?? const {};
-    final stored = (results[3] as DaemonOk).value as Map<String, dynamic>? ?? const {};
+    memory =
+        (results[2] as DaemonOk).value as Map<String, dynamic>? ?? const {};
+    final stored =
+        (results[3] as DaemonOk).value as Map<String, dynamic>? ?? const {};
     profiles = (stored['profiles'] as Map<String, dynamic>?) ?? const {};
+    ufsSchedulers =
+        (results[4] as DaemonOk).value as Map<String, dynamic>? ?? const {};
+    gpuDetail =
+        (results[5] as DaemonOk).value as Map<String, dynamic>? ?? const {};
     connected = true;
     error = null;
     notifyListeners();
@@ -153,11 +223,9 @@ class DashController extends ChangeNotifier {
 
   Future<bool> releaseAll() => _send('ACTION', 'release.all');
 
-  Future<bool> setBrightness(int level) =>
-      _send('SET', 'brightness $level');
+  Future<bool> setBrightness(int level) => _send('SET', 'brightness $level');
 
-  Future<bool> setSwappiness(int value) =>
-      _send('SET', 'swappiness $value');
+  Future<bool> setSwappiness(int value) => _send('SET', 'swappiness $value');
 
   Future<bool> setGpuProfile(int profile) =>
       _send('SET', 'gpu.profile $profile');
@@ -173,6 +241,16 @@ class DashController extends ChangeNotifier {
 
   Future<bool> setCpuRange(int policy, int minKHz, int maxKHz) =>
       _send('SET', 'cpu.range $policy $minKHz $maxKHz');
+
+  Future<bool> setGpuGovernor(String name) =>
+      _send('SET', 'gpu.governor $name');
+
+  Future<bool> setUfsScheduler(String name) =>
+      _send('SET', 'ufs.scheduler $name');
+
+  /// Set the hotpluggable cores that stay online.
+  Future<bool> setCpuOnline(List<int> cores) =>
+      _send('SET', 'cpu.online ${cores.join(' ')}');
 
   /// Tell the daemon which app is in the foreground.
   Future<bool> foregroundApp(String package) =>

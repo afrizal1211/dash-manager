@@ -99,6 +99,30 @@ fn read_frequencies(base: &std::path::Path) -> Result<Vec<i64>, String> {
     Ok(values)
 }
 
+/// Turn one CPU core on or off through its hotplug switch.
+///
+/// Core 0 has no `online` node and the kernel refuses to hotplug it, so it is
+/// a refused request rather than a write that fails halfway.
+pub fn set_online(core: i32, online: bool) -> Result<bool, String> {
+    if !dash::CPU_CORES.contains(&core) {
+        return Err(format!("cpu{core} cannot be hotplugged"));
+    }
+    let value = if online { "1" } else { "0" };
+    let readback = node::write(&dash::cpu_online_path(core), &format!("{value}\n"))?;
+    Ok(readback.trim() == "1")
+}
+
+/// The online state of every hotpluggable core.
+pub fn online() -> Result<Vec<(i32, bool)>, String> {
+    dash::CPU_CORES
+        .iter()
+        .map(|core| {
+            let raw = node::read(&dash::cpu_online_path(*core))?;
+            Ok((*core, raw.trim() == "1"))
+        })
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

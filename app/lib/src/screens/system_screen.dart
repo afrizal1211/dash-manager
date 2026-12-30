@@ -3,6 +3,7 @@ library;
 
 import 'package:flutter/material.dart';
 
+import '../controller.dart';
 import '../ui.dart';
 
 class SystemScreen extends StatelessWidget {
@@ -14,9 +15,11 @@ class SystemScreen extends StatelessWidget {
       builder: (context, controller) {
         final brightness = controller.brightness ?? 128;
         final swappiness = controller.swappiness ?? 100;
-        final algorithms = (controller.memory['zramAlgorithms'] as List?)
-            ?.map((value) => value.toString())
-            .join(' ') ?? '-';
+        final algorithms =
+            (controller.memory['zramAlgorithms'] as List?)
+                ?.map((value) => value.toString())
+                .join(' ') ??
+            '-';
 
         return ListView(
           padding: const EdgeInsets.all(16),
@@ -28,7 +31,9 @@ class SystemScreen extends StatelessWidget {
             SurfaceCard(
               title: 'Backlight',
               subtitle: '1..255 mapped onto the panel raw scale',
-              trailing: OwnedBadge(owned: controller.owned.contains('brightness')),
+              trailing: OwnedBadge(
+                owned: controller.owned.contains('brightness'),
+              ),
               child: _CommitSlider(
                 value: brightness,
                 min: 1,
@@ -42,7 +47,9 @@ class SystemScreen extends StatelessWidget {
             SurfaceCard(
               title: 'Kernel swappiness',
               subtitle: '0..200, does not resize or recompress ZRAM',
-              trailing: OwnedBadge(owned: controller.owned.contains('swappiness')),
+              trailing: OwnedBadge(
+                owned: controller.owned.contains('swappiness'),
+              ),
               child: _CommitSlider(
                 value: swappiness,
                 min: 0,
@@ -54,23 +61,127 @@ class SystemScreen extends StatelessWidget {
             ),
             const SizedBox(height: 12),
             SurfaceCard(
+              title: 'CPU cores online',
+              subtitle: 'cpu1..cpu7, core 0 is always on',
+              trailing: OwnedBadge(
+                owned: controller.owned.contains('cpuOnline'),
+              ),
+              child: _CoreSwitch(
+                online: controller.coresOnline,
+                enabled: !controller.busy,
+                onChange: controller.setCpuOnline,
+              ),
+            ),
+            const SizedBox(height: 12),
+            SurfaceCard(
+              title: 'UFS I/O scheduler',
+              subtitle: 'sda, sdb and sdc share one choice',
+              trailing: OwnedBadge(
+                owned: controller.owned.contains('ufsScheduler'),
+              ),
+              child: Wrap(
+                spacing: 8,
+                children: [
+                  for (final scheduler in controller.ufsChoices)
+                    ChoiceChip(
+                      label: Text(scheduler),
+                      selected: controller.ufsScheduler == scheduler,
+                      disabledColor: DashColors.surfaceHigh,
+                      onSelected: controller.busy
+                          ? null
+                          : (_) => controller.setUfsScheduler(scheduler),
+                    ),
+                ],
+              ),
+            ),
+            const SizedBox(height: 12),
+            SurfaceCard(
               title: 'ZRAM',
               subtitle: 'Read-only device facts',
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Text('Size: ${(controller.memory['zramSize'] as num?)?.toInt() ?? 0} bytes'),
+                  Text(
+                    'Size: ${(controller.memory['zramSize'] as num?)?.toInt() ?? 0} bytes',
+                  ),
                   const SizedBox(height: 6),
-                  Text('Algorithm: ${controller.memory['zramAlgorithm'] ?? '-'}'),
+                  Text(
+                    'Algorithm: ${controller.memory['zramAlgorithm'] ?? '-'}',
+                  ),
                   const SizedBox(height: 6),
-                  Text('Available: $algorithms',
-                      style: Theme.of(context).textTheme.bodySmall),
+                  Text(
+                    'Available: $algorithms',
+                    style: Theme.of(context).textTheme.bodySmall,
+                  ),
                 ],
               ),
             ),
           ],
         );
       },
+    );
+  }
+}
+
+/// The core list after switching `core` on or off, kept sorted.
+List<int> toggleCore(List<int> cores, int core) {
+  final next = [...cores];
+  if (next.contains(core)) {
+    next.remove(core);
+  } else {
+    next.add(core);
+  }
+  next.sort();
+  return next;
+}
+
+/// One switch per hotpluggable core, keeping at least one core online.
+class _CoreSwitch extends StatelessWidget {
+  const _CoreSwitch({
+    required this.online,
+    required this.enabled,
+    required this.onChange,
+  });
+
+  /// The online state of cpu1..cpu7, in order.
+  final List<bool> online;
+  final bool enabled;
+  final void Function(List<int> cores) onChange;
+
+  @override
+  Widget build(BuildContext context) {
+    final cores = <int>[
+      for (var index = 0; index < online.length; index++)
+        if (online[index]) index + 1,
+    ];
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Wrap(
+          spacing: 8,
+          runSpacing: 8,
+          children: [
+            for (var index = 0; index < online.length; index++)
+              FilterChip(
+                label: Text('cpu${index + 1}'),
+                selected: online[index],
+                disabledColor: DashColors.surfaceHigh,
+                // A policy with no online core loses its cpufreq directory,
+                // so its last core cannot be switched off from here.
+                onSelected:
+                    !enabled ||
+                        (online[index] && !canTakeCoreOffline(cores, index + 1))
+                    ? null
+                    : (_) => onChange(toggleCore(cores, index + 1)),
+              ),
+          ],
+        ),
+        const SizedBox(height: 8),
+        Text(
+          'Online: ${cores.isEmpty ? '-' : cores.map((core) => 'cpu$core').join(' ')}',
+          style: Theme.of(context).textTheme.bodySmall,
+        ),
+      ],
     );
   }
 }
@@ -113,8 +224,14 @@ class _CommitSliderState extends State<_CommitSlider> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        Text(_value.toString(), style: const TextStyle(
-            color: DashColors.text, fontSize: 22, fontWeight: FontWeight.w600)),
+        Text(
+          _value.toString(),
+          style: const TextStyle(
+            color: DashColors.text,
+            fontSize: 22,
+            fontWeight: FontWeight.w600,
+          ),
+        ),
         Slider(
           value: _value.toDouble(),
           min: widget.min.toDouble(),

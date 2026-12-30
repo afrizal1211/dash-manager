@@ -76,6 +76,29 @@ pub fn live() -> Result<(u64, u64), String> {
     Ok((floor, ceiling))
 }
 
+/// The GPU governor the Mali devfreq driver publishes, with its choices.
+pub fn governor() -> Result<(Vec<String>, String), String> {
+    let root = Path::new(dash::GPU_ROOT);
+    let active = node::read(&root.join("governor"))?;
+    let choices = node::read(&root.join("available_governors"))?
+        .split_whitespace()
+        .map(str::to_owned)
+        .collect();
+    Ok((choices, active))
+}
+
+/// Set the GPU devfreq governor, if the driver publishes it.
+pub fn set_governor(name: &str) -> Result<String, String> {
+    let (choices, _) = governor()?;
+    if !choices.iter().any(|known| known == name) {
+        return Err(format!("the GPU does not offer the {name} governor"));
+    }
+    node::write(
+        &Path::new(dash::GPU_ROOT).join("governor"),
+        &format!("{name}\n"),
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

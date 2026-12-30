@@ -59,10 +59,13 @@ pub fn control_bit(control: &Control) -> u32 {
     match control {
         Control::Gpu => 1 << 0,
         Control::GpuRange => 1 << 1,
-        Control::CpuRange => 1 << 2,
-        Control::CpuGovernor => 1 << 3,
-        Control::Brightness => 1 << 4,
-        Control::Swappiness => 1 << 5,
+        Control::GpuGovernor => 1 << 2,
+        Control::CpuRange => 1 << 3,
+        Control::CpuGovernor => 1 << 4,
+        Control::CpuOnline => 1 << 5,
+        Control::UfsScheduler => 1 << 6,
+        Control::Brightness => 1 << 7,
+        Control::Swappiness => 1 << 8,
     }
 }
 
@@ -81,8 +84,30 @@ fn validate_control(control: &Control, target: &Target) -> Result<(), String> {
             Ok(())
         }
         (Control::CpuRange, Target::CpuRange { .. }) => Err("CPU minimum is above maximum".into()),
+        (Control::GpuGovernor, Target::GpuGovernor(name)) if !name.is_empty() => Ok(()),
+        (Control::GpuGovernor, _) => Err("empty GPU governor".into()),
         (Control::CpuGovernor, Target::CpuGovernor(name)) if !name.is_empty() => Ok(()),
         (Control::CpuGovernor, _) => Err("empty CPU governor".into()),
+        (Control::CpuOnline, Target::CpuOnline(cores)) if cores.is_empty() => {
+            Err("cpu_online must keep at least one core online".into())
+        }
+        (Control::CpuOnline, Target::CpuOnline(cores)) => {
+            for core in cores {
+                if !dash::CPU_CORES.contains(core) {
+                    return Err(format!("cpu{core} cannot be hotplugged"));
+                }
+            }
+            if !dash::keeps_every_policy_online(cores) {
+                return Err(
+                    "cpu_online must keep one core of every policy online (cpu7, and cpu4..cpu6)"
+                        .into(),
+                );
+            }
+            Ok(())
+        }
+        (Control::CpuOnline, _) => Err("control and target do not match".into()),
+        (Control::UfsScheduler, Target::UfsScheduler(name)) if !name.is_empty() => Ok(()),
+        (Control::UfsScheduler, _) => Err("empty UFS scheduler".into()),
         (Control::Brightness, Target::Brightness(level)) if (1..=255).contains(level) => Ok(()),
         (Control::Brightness, _) => Err("brightness is outside 1..=255".into()),
         (Control::Swappiness, Target::Swappiness(value)) if *value <= 200 => Ok(()),
@@ -166,6 +191,37 @@ impl Service {
                 self.install_original(control, Original::Text(live), owner);
                 cluster.apply_governor(name)?;
             }
+            (Control::GpuGovernor, Target::GpuGovernor(name)) => {
+                let (_choices, live) = crate::gpu::governor()?;
+                self.install_original(control, Original::Text(live), owner);
+                crate::gpu::set_governor(name)?;
+            }
+            (Control::CpuOnline, Target::CpuOnline(cores)) => {
+                let original = crate::cpu::online()?;
+                let original = original
+                    .iter()
+                    .filter(|(_, online)| *online)
+                    .map(|(core, _)| core.to_string())
+                    .collect::<Vec<_>>()
+                    .join(" ");
+                self.install_original(control, Original::Text(original), owner);
+                // Offline first so the listed cores are the only ones left
+                // online; then online so a core the profile wants is never
+                // accidentally left off.
+                for core in dash::CPU_CORES {
+                    if !cores.contains(&core) {
+                        crate::cpu::set_online(core, false)?;
+                    }
+                }
+                for core in cores {
+                    crate::cpu::set_online(*core, true)?;
+                }
+            }
+            (Control::UfsScheduler, Target::UfsScheduler(name)) => {
+                let (_, live) = crate::ufs::schedulers()?;
+                self.install_original(control, Original::Text(live), owner);
+                crate::ufs::apply(name)?;
+            }
             (Control::Gpu, Target::Gpu(profile)) => {
                 let (floor, ceiling) = crate::gpu::live()?;
                 self.install_original(control, Original::Text(format!("{floor} {ceiling}")), owner);
@@ -241,6 +297,28 @@ impl Service {
             }
             (Control::CpuGovernor, Original::Text(value)) => {
                 Cluster::read(7)?.apply_governor(&value)?;
+            }
+            (Control::GpuGovernor, Original::Text(value)) => {
+                crate::gpu::set_governor(&value)?;
+            }
+            (Control::CpuOnline, Original::Text(value)) => {
+                let cores: Vec<i32> = value
+                    .split_whitespace()
+                    .filter_map(|token| token.parse().ok())
+                    .collect();
+                for core in dash::CPU_CORES {
+                    if !cores.contains(&core) {
+                        crate::cpu::set_online(core, false)?;
+                    }
+                }
+                for core in cores {
+                    if dash::CPU_CORES.contains(&core) {
+                        crate::cpu::set_online(core, true)?;
+                    }
+                }
+            }
+            (Control::UfsScheduler, Original::Text(value)) => {
+                crate::ufs::apply(&value)?;
             }
         }
         Ok(())
@@ -399,7 +477,13 @@ fn get(target: &str) -> Result<Value, String> {
         "daemon" => Ok(json!({"version": protocol::VERSION, "device": "dash"})),
         "gpu" => {
             let (floor, ceiling) = crate::gpu::live()?;
-            Ok(json!({"minHz": floor, "maxHz": ceiling}))
+            let (governors, governor) = crate::gpu::governor()?;
+            Ok(json!({
+                "minHz": floor,
+                "maxHz": ceiling,
+                "governor": governor,
+                "governors": governors,
+            }))
         }
         "cpu" => {
             let mut clusters = serde_json::Map::new();
@@ -411,7 +495,23 @@ fn get(target: &str) -> Result<Value, String> {
                     json!({"minKHz": min, "maxKHz": max, "governors": cluster.governors}),
                 );
             }
-            Ok(json!({"clusters": clusters}))
+            let cores: Vec<bool> = crate::cpu::online()?
+                .into_iter()
+                .map(|(_, on)| on)
+                .collect();
+            Ok(json!({"clusters": clusters, "coresOnline": cores}))
+        }
+        "ufs" => {
+            let (schedulers, active) = crate::ufs::schedulers()?;
+            let devices: serde_json::Map<String, Value> = crate::ufs::active()?
+                .into_iter()
+                .map(|(device, scheduler)| (device, json!(scheduler)))
+                .collect();
+            Ok(json!({
+                "schedulers": schedulers,
+                "active": active,
+                "devices": devices,
+            }))
         }
         "memory" => {
             let (algorithms, active) = memory::zram_algorithms()?;
@@ -427,6 +527,11 @@ fn get(target: &str) -> Result<Value, String> {
             "owned": service.owned_names(),
             "ownedMask": service.owned_mask(),
             "activeApp": service.active_app,
+            "applied": service
+                .owned
+                .iter()
+                .map(|(control, entry)| (control.name().to_string(), entry.applied.json()))
+                .collect::<serde_json::Map<String, Value>>(),
         })),
         "fpsgo" => Ok(json!({
             "supported": Path::new(dash::FPSGO_ENABLE).exists(),
@@ -435,13 +540,22 @@ fn get(target: &str) -> Result<Value, String> {
         "app.profiles" => Ok(json!({"profiles": store::load()?.profiles})),
         "settings" => {
             let (min_hz, max_hz) = crate::gpu::live()?;
+            let (_, gpu_governor) = crate::gpu::governor()?;
+            let (_, ufs_scheduler) = crate::ufs::schedulers()?;
             Ok(json!({
                 "swappiness": memory::swappiness()?,
                 "brightness": display::level()?,
                 "gpu": {"minHz": min_hz, "maxHz": max_hz},
+                "gpuGovernor": gpu_governor,
+                "ufsScheduler": ufs_scheduler,
                 "fpsgo": node::read_number(Path::new(dash::FPSGO_ENABLE)).ok(),
                 "owned": service.owned_names(),
                 "activeApp": service.active_app,
+                "applied": service
+                    .owned
+                    .iter()
+                    .map(|(control, entry)| (control.name().to_string(), entry.applied.json()))
+                    .collect::<serde_json::Map<String, Value>>(),
             }))
         }
         other => Err(format!("unknown target {other}")),
@@ -524,6 +638,28 @@ fn set(rest: &str) -> Result<Value, String> {
             service.apply_global(Control::Gpu, Target::Gpu(profile))?;
             Ok(json!({"profile": profile}))
         }
+        "gpu.governor" => {
+            let name = value.trim().to_string();
+            service.apply_global(Control::GpuGovernor, Target::GpuGovernor(name.clone()))?;
+            Ok(json!({"governor": name}))
+        }
+        "ufs.scheduler" => {
+            let name = value.trim().to_string();
+            service.apply_global(Control::UfsScheduler, Target::UfsScheduler(name.clone()))?;
+            Ok(json!({"scheduler": name}))
+        }
+        "cpu.online" => {
+            let cores: Vec<i32> = value
+                .split_whitespace()
+                .map(|token| {
+                    token
+                        .parse::<i32>()
+                        .map_err(|_| format!("bad core {token}"))
+                })
+                .collect::<Result<_, _>>()?;
+            service.apply_global(Control::CpuOnline, Target::CpuOnline(cores.clone()))?;
+            Ok(json!({"online": cores}))
+        }
         "app.profile" => {
             let request: Value =
                 serde_json::from_str(value).map_err(|error| format!("app.profile: {error}"))?;
@@ -600,8 +736,40 @@ mod tests {
     fn the_ownership_mask_names_each_control() {
         assert_eq!(control_bit(&Control::Gpu), 1 << 0);
         assert_eq!(control_bit(&Control::GpuRange), 1 << 1);
-        assert_eq!(control_bit(&Control::Brightness), 1 << 4);
-        assert_eq!(control_bit(&Control::Swappiness), 1 << 5);
+        assert_eq!(control_bit(&Control::GpuGovernor), 1 << 2);
+        assert_eq!(control_bit(&Control::CpuOnline), 1 << 5);
+        assert_eq!(control_bit(&Control::UfsScheduler), 1 << 6);
+        assert_eq!(control_bit(&Control::Brightness), 1 << 7);
+        assert_eq!(control_bit(&Control::Swappiness), 1 << 8);
+    }
+
+    #[test]
+    fn cpu_online_refuses_core_zero_and_an_empty_set() {
+        assert!(validate_control(&Control::CpuOnline, &Target::CpuOnline(vec![0, 1])).is_err());
+        assert!(validate_control(&Control::CpuOnline, &Target::CpuOnline(vec![])).is_err());
+        // One core of every policy must stay online: cpu1 (policy0), cpu4
+        // (policy4) and cpu7 (policy7).
+        assert!(validate_control(&Control::CpuOnline, &Target::CpuOnline(vec![1, 2, 3])).is_err());
+        assert!(validate_control(&Control::CpuOnline, &Target::CpuOnline(vec![1, 4, 7])).is_ok());
+    }
+
+    #[test]
+    fn a_new_control_has_its_own_ownership_bit() {
+        let service = Service {
+            owned: BTreeMap::from([(
+                Control::GpuGovernor,
+                Owned {
+                    owner: Owner::Global,
+                    original: Original::Text("simple_ondemand".into()),
+                    applied: Target::GpuGovernor("performance".into()),
+                },
+            )]),
+            active_app: None,
+        };
+        assert_eq!(service.owned_mask(), control_bit(&Control::GpuGovernor));
+        assert_eq!(service.owned_names(), vec!["gpuGovernor"]);
+        assert!(!global_write_allowed(&service.owned_names(), "gpuGovernor"));
+        assert!(global_write_allowed(&service.owned_names(), "ufsScheduler"));
     }
 
     #[test]

@@ -4,6 +4,7 @@ import 'package:dash_manager/main.dart';
 import 'package:dash_manager/src/android_daemon_transport.dart';
 import 'package:dash_manager/src/controller.dart';
 import 'package:dash_manager/src/daemon_client.dart';
+import 'package:dash_manager/src/screens/system_screen.dart';
 import 'package:dash_manager/src/ui.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -18,42 +19,57 @@ Map<String, dynamic> _settings({
   int maxHz = 1612000000,
   String? activeApp,
   List<String> owned = const [],
-}) =>
-    {
-      'swappiness': swappiness,
-      'brightness': brightness,
-      'gpu': {'minHz': minHz, 'maxHz': maxHz},
-      'fpsgo': 1,
-      'owned': owned,
-      'activeApp': activeApp,
-    };
+}) => {
+  'swappiness': swappiness,
+  'brightness': brightness,
+  'gpu': {'minHz': minHz, 'maxHz': maxHz},
+  'fpsgo': 1,
+  'gpuGovernor': 'simple_ondemand',
+  'ufsScheduler': 'none',
+  'owned': owned,
+  'activeApp': activeApp,
+};
 
 Map<String, dynamic> _cpu() => {
-      'clusters': {
-        '0': {
-          'minKHz': 339000,
-          'maxKHz': 2400000,
-          'governors': ['sugov_ext', 'performance']
-        },
-        '4': {
-          'minKHz': 622000,
-          'maxKHz': 3300000,
-          'governors': ['sugov_ext', 'performance']
-        },
-        '7': {
-          'minKHz': 798000,
-          'maxKHz': 3730000,
-          'governors': ['sugov_ext', 'performance', 'powersave']
-        },
-      }
-    };
+  'coresOnline': [true, true, true, true, true, true, true],
+  'clusters': {
+    '0': {
+      'minKHz': 339000,
+      'maxKHz': 2400000,
+      'governors': ['sugov_ext', 'performance'],
+    },
+    '4': {
+      'minKHz': 622000,
+      'maxKHz': 3300000,
+      'governors': ['sugov_ext', 'performance'],
+    },
+    '7': {
+      'minKHz': 798000,
+      'maxKHz': 3730000,
+      'governors': ['sugov_ext', 'performance', 'powersave'],
+    },
+  },
+};
 
 Map<String, dynamic> _memory() => {
-      'swappiness': 100,
-      'zramSize': 12884901888,
-      'zramAlgorithm': 'lz4',
-      'zramAlgorithms': ['lzo', 'lz4', 'zstd'],
-    };
+  'swappiness': 100,
+  'zramSize': 12884901888,
+  'zramAlgorithm': 'lz4',
+  'zramAlgorithms': ['lzo', 'lz4', 'zstd'],
+};
+
+Map<String, dynamic> _ufs() => {
+  'schedulers': ['none', 'mq-deadline', 'kyber', 'bfq', 'cpq'],
+  'active': 'none',
+  'devices': {'sda': 'none', 'sdb': 'none', 'sdc': 'cpq'},
+};
+
+Map<String, dynamic> _gpuDetail() => {
+  'minHz': 338000000,
+  'maxHz': 1612000000,
+  'governor': 'simple_ondemand',
+  'governors': ['simple_ondemand', 'performance', 'powersave'],
+};
 
 void mockDaemon({
   Map<String, dynamic> settings = const {},
@@ -66,22 +82,26 @@ void mockDaemon({
     'GET cpu': 'OK ${jsonEncode(_cpu())}',
     'GET memory': 'OK ${jsonEncode(_memory())}',
     'GET app.profiles': 'OK ${jsonEncode({'profiles': profiles})}',
+    'GET ufs': 'OK ${jsonEncode(_ufs())}',
+    'GET gpu': 'OK ${jsonEncode(_gpuDetail())}',
   };
   TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
       .setMockMethodCallHandler(_daemon, (call) async {
-    final line = call.arguments['line'] as String;
-    if (sent case final List<String> log) {
-      log.add(line);
-    }
-    return override?.call(line) ?? defaults[line] ?? 'ERR unexpected $line';
-  });
+        final line = call.arguments['line'] as String;
+        if (sent case final List<String> log) {
+          log.add(line);
+        }
+        return override?.call(line) ?? defaults[line] ?? 'ERR unexpected $line';
+      });
 }
 
 Future<void> pumpApp(WidgetTester tester, DashController controller) async {
-  await tester.pumpWidget(MaterialApp(
-    theme: dashTheme(),
-    home: DashManagerApp(controller: controller),
-  ));
+  await tester.pumpWidget(
+    MaterialApp(
+      theme: dashTheme(),
+      home: DashManagerApp(controller: controller),
+    ),
+  );
   await tester.pumpAndSettle();
 }
 
@@ -106,7 +126,8 @@ void main() {
 
   testWidgets('daemon errors are surfaced in the UI', (tester) async {
     mockDaemon(
-      override: (line) => line.startsWith('GET') ? 'ERR daemon offline' : 'OK {}',
+      override: (line) =>
+          line.startsWith('GET') ? 'ERR daemon offline' : 'OK {}',
     );
     final controller = makeController();
     await pumpApp(tester, controller);
@@ -115,16 +136,14 @@ void main() {
     controller.dispose();
   });
 
-  testWidgets('per-app tab lists stored profiles and saves an update', (tester) async {
+  testWidgets('per-app tab lists stored profiles and saves an update', (
+    tester,
+  ) async {
     final sent = <String>[];
     mockDaemon(
       sent: sent,
       profiles: {
-        'com.game': {
-          'enabled': true,
-          'gpu': 2,
-          'swappiness': 60,
-        }
+        'com.game': {'enabled': true, 'gpu': 2, 'swappiness': 60},
       },
     );
     final controller = makeController();
@@ -142,10 +161,13 @@ void main() {
     await tester.tap(find.text('Save & apply'));
     await tester.pumpAndSettle();
 
-    final profileWrite = sent.where((line) => line.startsWith('SET app.profile '));
+    final profileWrite = sent.where(
+      (line) => line.startsWith('SET app.profile '),
+    );
     expect(profileWrite, hasLength(1));
-    final payload = jsonDecode(profileWrite.first.substring('SET app.profile '.length))
-        as Map<String, dynamic>;
+    final payload =
+        jsonDecode(profileWrite.first.substring('SET app.profile '.length))
+            as Map<String, dynamic>;
     expect(payload['package'], 'com.game');
     expect((payload['profile'] as Map<String, dynamic>)['gpu'], 2);
     expect((payload['profile'] as Map<String, dynamic>)['swappiness'], 60);
@@ -156,7 +178,9 @@ void main() {
     final sent = <String>[];
     mockDaemon(
       sent: sent,
-      profiles: {'com.game': {'enabled': true, 'swappiness': 60}},
+      profiles: {
+        'com.game': {'enabled': true, 'swappiness': 60},
+      },
     );
     final controller = makeController();
     await pumpApp(tester, controller);
@@ -169,7 +193,9 @@ void main() {
     controller.dispose();
   });
 
-  testWidgets('GPU range and GPU profile are mutually exclusive in the editor', (tester) async {
+  testWidgets('GPU range and GPU profile are mutually exclusive in the editor', (
+    tester,
+  ) async {
     final sent = <String>[];
     mockDaemon(sent: sent);
     final controller = makeController();
@@ -182,6 +208,8 @@ void main() {
 
     await tester.enterText(find.byType(TextField).first, 'com.game');
     final switches = find.byType(Switch);
+    // Dialog order: enable, GPU profile, GPU range, GPU governor, CPU governor,
+    // CPU range, cores online, UFS scheduler, brightness, swappiness.
     await tester.tap(switches.at(1)); // GPU profile
     await tester.pumpAndSettle();
     await tester.tap(switches.at(2)); // GPU range clears GPU profile
@@ -192,12 +220,28 @@ void main() {
 
     final writes = sent.where((line) => line.startsWith('SET app.profile '));
     expect(writes, hasLength(1));
-    final payload = jsonDecode(writes.first.substring('SET app.profile '.length))
-        as Map<String, dynamic>;
+    final payload =
+        jsonDecode(writes.first.substring('SET app.profile '.length))
+            as Map<String, dynamic>;
     final profile = payload['profile'] as Map<String, dynamic>;
     expect(profile.containsKey('gpu'), isFalse);
     expect(profile.containsKey('gpu_range'), isTrue);
     controller.dispose();
+  });
+
+  testWidgets('the core switch keeps at least one core online', (tester) async {
+    expect(toggleCore([1, 2, 3], 2), [1, 3]);
+    expect(toggleCore([1, 3], 2), [1, 2, 3]);
+  });
+
+  test('the last online core of a policy cannot be switched off', () {
+    // Policy7 is only cpu7, policy4 is cpu4..cpu6.
+    expect(canTakeCoreOffline([1, 4, 7], 7), isFalse);
+    expect(canTakeCoreOffline([1, 4, 5, 7], 4), isTrue);
+    expect(canTakeCoreOffline([1, 4, 7], 5), isTrue);
+    expect(canTakeCoreOffline([1, 4, 7], 4), isFalse);
+    // Policy0 keeps core 0, so any of cpu1..cpu3 may go offline.
+    expect(canTakeCoreOffline([1], 1), isTrue);
   });
 
   testWidgets('performance and system tabs reach the daemon', (tester) async {
@@ -212,6 +256,18 @@ void main() {
     await tester.tap(find.text('Max'));
     await tester.pumpAndSettle();
     expect(sent, contains('SET gpu.profile 2'));
+
+    final governorChip = find.widgetWithText(ChoiceChip, 'simple_ondemand');
+    await tester.scrollUntilVisible(
+      governorChip,
+      200,
+      scrollable: find.byType(Scrollable).first,
+    );
+    await tester.ensureVisible(governorChip);
+    await tester.pumpAndSettle();
+    await tester.tap(governorChip);
+    await tester.pumpAndSettle();
+    expect(sent, contains('SET gpu.governor simple_ondemand'));
 
     await tester.tap(find.text('System'));
     await tester.pumpAndSettle();

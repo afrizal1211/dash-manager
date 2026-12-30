@@ -6,6 +6,7 @@
 //! Invalid profiles are refused as a whole, never half-applied.
 
 use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
 use std::collections::BTreeMap;
 
 /// One controllable knob.
@@ -13,8 +14,11 @@ use std::collections::BTreeMap;
 pub enum Control {
     Gpu,
     GpuRange,
+    GpuGovernor,
     CpuRange,
     CpuGovernor,
+    CpuOnline,
+    UfsScheduler,
     Brightness,
     Swappiness,
 }
@@ -25,8 +29,11 @@ impl Control {
         match self {
             Self::Gpu => "gpu",
             Self::GpuRange => "gpuRange",
+            Self::GpuGovernor => "gpuGovernor",
             Self::CpuRange => "cpuRange",
             Self::CpuGovernor => "cpuGovernor",
+            Self::CpuOnline => "cpuOnline",
+            Self::UfsScheduler => "ufsScheduler",
             Self::Brightness => "brightness",
             Self::Swappiness => "swappiness",
         }
@@ -38,10 +45,32 @@ impl Control {
 pub enum Target {
     Gpu(u8),
     GpuRange { min_hz: u64, max_hz: u64 },
+    GpuGovernor(String),
     CpuRange { min_khz: u32, max_khz: u32 },
     CpuGovernor(String),
+    CpuOnline(Vec<i32>),
+    UfsScheduler(String),
     Brightness(u8),
     Swappiness(u16),
+}
+
+impl Target {
+    /// The JSON shape the status report uses to say what is applied.
+    pub fn json(&self) -> Value {
+        match self {
+            Self::Gpu(profile) => json!({"profile": profile}),
+            Self::GpuRange { min_hz, max_hz } => json!({"minHz": min_hz, "maxHz": max_hz}),
+            Self::GpuGovernor(name) => json!({"governor": name}),
+            Self::CpuRange { min_khz, max_khz } => {
+                json!({"minKHz": min_khz, "maxKHz": max_khz})
+            }
+            Self::CpuGovernor(name) => json!({"governor": name}),
+            Self::CpuOnline(cores) => json!({"online": cores}),
+            Self::UfsScheduler(name) => json!({"scheduler": name}),
+            Self::Brightness(level) => json!({"brightness": level}),
+            Self::Swappiness(value) => json!({"swappiness": value}),
+        }
+    }
 }
 
 fn default_enabled() -> bool {
@@ -58,9 +87,18 @@ pub struct Profile {
     pub gpu: Option<u8>,
     #[serde(default)]
     pub gpu_range: Option<[u32; 2]>,
+    /// The Mali devfreq governor name.
+    #[serde(default)]
+    pub gpu_governor: Option<String>,
     /// The big cluster (policy7) on Dash.
     #[serde(default)]
     pub cpu_7: Option<CpuCluster>,
+    /// Hotpluggable cores that stay online; others are turned off.
+    #[serde(default)]
+    pub cpu_online: Option<Vec<i32>>,
+    /// The UFS I/O scheduler name.
+    #[serde(default)]
+    pub ufs_scheduler: Option<String>,
     #[serde(default)]
     pub brightness: Option<u8>,
     #[serde(default)]
@@ -93,6 +131,9 @@ impl Profile {
                 },
             ));
         }
+        if let Some(name) = &self.gpu_governor {
+            controls.push((Control::GpuGovernor, Target::GpuGovernor(name.clone())));
+        }
         if let Some(cluster) = &self.cpu_7 {
             if let Some(name) = &cluster.governor {
                 controls.push((Control::CpuGovernor, Target::CpuGovernor(name.clone())));
@@ -106,6 +147,12 @@ impl Profile {
                     },
                 ));
             }
+        }
+        if let Some(cores) = &self.cpu_online {
+            controls.push((Control::CpuOnline, Target::CpuOnline(cores.clone())));
+        }
+        if let Some(name) = &self.ufs_scheduler {
+            controls.push((Control::UfsScheduler, Target::UfsScheduler(name.clone())));
         }
         if let Some(level) = self.brightness {
             controls.push((Control::Brightness, Target::Brightness(level)));
@@ -143,8 +190,36 @@ impl Profile {
                 (Control::CpuRange, Target::CpuRange { min_khz, max_khz })
                     if min_khz <= max_khz && max_khz > 0 => {}
                 (Control::CpuRange, _) => return Err("CPU minimum is above maximum".into()),
+                (Control::GpuGovernor, Target::GpuGovernor(name)) if !name.is_empty() => {}
+                (Control::GpuGovernor, _) => return Err("empty GPU governor".into()),
                 (Control::CpuGovernor, Target::CpuGovernor(name)) if !name.is_empty() => {}
                 (Control::CpuGovernor, _) => return Err("empty CPU governor".into()),
+                (Control::CpuOnline, Target::CpuOnline(cores))
+                    if !cores.is_empty()
+                        && cores
+                            .iter()
+                            .all(|core| crate::dash::CPU_CORES.contains(core)) =>
+                {
+                    let mut unique = cores.clone();
+                    unique.sort_unstable();
+                    unique.dedup();
+                    if unique.len() != cores.len() {
+                        return Err("cpu_online lists a core twice".into());
+                    }
+                    if !crate::dash::keeps_every_policy_online(&unique) {
+                        return Err(
+                            "cpu_online must keep one core of every policy online (cpu7, and cpu4..cpu6)"
+                                .into(),
+                        );
+                    }
+                }
+                (Control::CpuOnline, _) => {
+                    return Err(
+                        "cpu_online must be a non-empty list of hotpluggable cores 1..=7".into(),
+                    );
+                }
+                (Control::UfsScheduler, Target::UfsScheduler(name)) if !name.is_empty() => {}
+                (Control::UfsScheduler, _) => return Err("empty UFS scheduler".into()),
                 (Control::Brightness, Target::Brightness(level)) if (1..=255).contains(&level) => {}
                 (Control::Brightness, _) => return Err("brightness is outside 1..=255".into()),
                 (Control::Swappiness, Target::Swappiness(value)) if value <= 200 => {}
@@ -252,6 +327,33 @@ mod tests {
 
         let bad = r#"{"profiles":{"a":{"enabled":true,"cpu_7":{"range":[3000000,1000000]}}}}"#;
         assert!(Config::parse(bad).unwrap_err().contains("above maximum"));
+    }
+
+    #[test]
+    fn a_profile_with_gpu_governor_ufs_and_cores_is_validated() {
+        let raw = r#"{"profiles":{"a":{"enabled":true,"gpu_governor":"performance","ufs_scheduler":"kyber","cpu_online":[1,2,3,4,7]}}}"#;
+        let config = Config::parse(raw).unwrap();
+        let profile = &config.profiles["a"];
+        assert_eq!(profile.gpu_governor.as_deref(), Some("performance"));
+        assert_eq!(profile.ufs_scheduler.as_deref(), Some("kyber"));
+        assert_eq!(profile.cpu_online, Some(vec![1, 2, 3, 4, 7]));
+        assert_eq!(profile.controls().len(), 3);
+
+        let core_zero = r#"{"profiles":{"a":{"enabled":true,"cpu_online":[0, 4, 7]}}}"#;
+        assert!(Config::parse(core_zero).is_err());
+
+        let no_policy7 = r#"{"profiles":{"a":{"enabled":true,"cpu_online":[1,4]}}}"#;
+        assert!(
+            Config::parse(no_policy7)
+                .unwrap_err()
+                .contains("every policy")
+        );
+
+        let duplicate = r#"{"profiles":{"a":{"enabled":true,"cpu_online":[1,1]}}}"#;
+        assert!(Config::parse(duplicate).unwrap_err().contains("twice"));
+
+        let empty_cores = r#"{"profiles":{"a":{"enabled":true,"cpu_online":[]}}}"#;
+        assert!(Config::parse(empty_cores).is_err());
     }
 
     #[test]

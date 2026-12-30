@@ -9,6 +9,28 @@ use std::path::PathBuf;
 /// CPU frequency policies published by the Dash kernel.
 pub const CPU_POLICIES: [i32; 3] = [0, 4, 7];
 
+/// Every CPU core the kernel can hotplug. Core 0 has no `online` node.
+pub const CPU_CORES: [i32; 7] = [1, 2, 3, 4, 5, 6, 7];
+
+/// The UFS logical units whose I/O scheduler is shared.
+pub const UFS_BLOCK_DEVICES: [&str; 3] = ["sda", "sdb", "sdc"];
+
+/// Which cores belong to each cpufreq policy. Core 0 is always online, so
+/// policy0 survives any hotplug; policy4 and policy7 do not.
+pub const CPU_POLICY_MEMBERS: [(i32, [i32; 4]); 3] =
+    [(0, [0, 1, 2, 3]), (4, [4, 5, 6, -1]), (7, [7, -1, -1, -1])];
+
+/// Whether keeping only `cores` online leaves every cpufreq policy with at
+/// least one online core. A policy with no online core loses its cpufreq
+/// directory, which would break every later read and restore.
+pub fn keeps_every_policy_online(cores: &[i32]) -> bool {
+    CPU_POLICY_MEMBERS.iter().all(|(_, members)| {
+        members
+            .iter()
+            .any(|core| *core >= 0 && (cores.contains(core) || *core == 0))
+    })
+}
+
 /// The UFS controller's devfreq node (ufshci@16810000).
 pub const UFS_ROOT: &str = "/sys/class/devfreq/16810000.ufshci";
 
@@ -59,6 +81,16 @@ pub fn policy_dir(policy: i32) -> PathBuf {
     PathBuf::from(format!("/sys/devices/system/cpu/cpufreq/policy{policy}"))
 }
 
+/// The hotplug switch for one CPU core.
+pub fn cpu_online_path(core: i32) -> PathBuf {
+    PathBuf::from(format!("/sys/devices/system/cpu/cpu{core}/online"))
+}
+
+/// The I/O scheduler node for one UFS logical unit.
+pub fn ufs_scheduler_path(device: &str) -> PathBuf {
+    PathBuf::from(format!("/sys/block/{device}/queue/scheduler"))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -74,5 +106,25 @@ mod tests {
             PathBuf::from("/sys/devices/system/cpu/cpufreq/policy7")
         );
         assert_eq!(CPU_POLICIES, [0, 4, 7]);
+        assert_eq!(
+            cpu_online_path(7),
+            PathBuf::from("/sys/devices/system/cpu/cpu7/online")
+        );
+        assert_eq!(
+            ufs_scheduler_path("sda"),
+            PathBuf::from("/sys/block/sda/queue/scheduler")
+        );
+        assert!(!CPU_CORES.contains(&0));
+        assert_eq!(CPU_CORES.len(), 7);
+    }
+
+    #[test]
+    fn hotplug_keeps_one_core_per_policy_online() {
+        assert!(keeps_every_policy_online(&[1, 4, 7]));
+        assert!(keeps_every_policy_online(&[1, 2, 3, 5, 7]));
+        // policy4 would have no online core.
+        assert!(!keeps_every_policy_online(&[1, 2, 3, 7]));
+        // policy7 would have no online core.
+        assert!(!keeps_every_policy_online(&[1, 4, 5, 6]));
     }
 }

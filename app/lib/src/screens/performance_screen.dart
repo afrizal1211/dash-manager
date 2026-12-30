@@ -67,6 +67,26 @@ class PerformanceScreen extends StatelessWidget {
             ),
             const SizedBox(height: 12),
             SurfaceCard(
+              title: 'GPU governor',
+              subtitle: 'Mali devfreq policy',
+              trailing: OwnedBadge(owned: controller.owned.contains('gpuGovernor')),
+              child: Wrap(
+                spacing: 8,
+                children: [
+                  for (final governor in controller.gpuGovernors)
+                    ChoiceChip(
+                      label: Text(governor),
+                      selected: controller.gpuGovernor == governor,
+                      disabledColor: DashColors.surfaceHigh,
+                      onSelected: controller.busy
+                          ? null
+                          : (_) => controller.setGpuGovernor(governor),
+                    ),
+                ],
+              ),
+            ),
+            const SizedBox(height: 12),
+            SurfaceCard(
               title: 'CPU policy7 governor',
               subtitle: 'Big cluster',
               trailing: OwnedBadge(owned: controller.owned.contains('cpuGovernor')),

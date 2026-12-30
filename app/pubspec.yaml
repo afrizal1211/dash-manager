@@ -1,7 +1,7 @@
 name: dash_manager
 description: "Dash Manager app for Xiaomi Dash (MT6991)."
 publish_to: 'none'
-version: 0.1.1+101
+version: 0.1.2+102
 
 environment:
   sdk: ^3.12.2
