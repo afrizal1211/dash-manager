@@ -1,7 +1,7 @@
 id=dash-manager
 name=Dash Manager
-version=v0.1.0
-versionCode=100
+version=v0.1.1
+versionCode=101
 author=afrizal1211
 description=Privileged hardware daemon for Xiaomi Dash (MT6991). It serves an authenticated local socket; the Dash Manager app never runs as root.
 updateJson=
