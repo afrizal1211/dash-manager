@@ -3,6 +3,7 @@ library;
 
 import 'package:flutter/material.dart';
 
+import '../controller.dart';
 import '../ui.dart';
 
 class PerformanceScreen extends StatelessWidget {
@@ -12,13 +13,6 @@ class PerformanceScreen extends StatelessWidget {
   Widget build(BuildContext context) {
     return DashView(
       builder: (context, controller) {
-        final cluster = (controller.cpu['clusters'] as Map<String, dynamic>?)?['7']
-            as Map<String, dynamic>?;
-        final governors = (cluster?['governors'] as List?)
-            ?.map((value) => value.toString())
-            .toList() ?? const <String>[];
-        final minKHz = (cluster?['minKHz'] as num?)?.toInt() ?? 798000;
-        final maxKHz = (cluster?['maxKHz'] as num?)?.toInt() ?? 3730000;
         final gpu = controller.gpu;
         final gpuMin = (gpu['minHz'] as num?)?.toInt() ?? 338000000;
         final gpuMax = (gpu['maxHz'] as num?)?.toInt() ?? 1612000000;
@@ -52,7 +46,9 @@ class PerformanceScreen extends StatelessWidget {
             SurfaceCard(
               title: 'GPU range',
               subtitle: 'GED ladder bounds',
-              trailing: OwnedBadge(owned: controller.owned.contains('gpuRange')),
+              trailing: OwnedBadge(
+                owned: controller.owned.contains('gpuRange'),
+              ),
               child: _RangeControl(
                 label: 'Floor / ceiling',
                 minValue: 338,
@@ -69,7 +65,9 @@ class PerformanceScreen extends StatelessWidget {
             SurfaceCard(
               title: 'GPU governor',
               subtitle: 'Mali devfreq policy',
-              trailing: OwnedBadge(owned: controller.owned.contains('gpuGovernor')),
+              trailing: OwnedBadge(
+                owned: controller.owned.contains('gpuGovernor'),
+              ),
               child: Wrap(
                 spacing: 8,
                 children: [
@@ -85,43 +83,10 @@ class PerformanceScreen extends StatelessWidget {
                 ],
               ),
             ),
-            const SizedBox(height: 12),
-            SurfaceCard(
-              title: 'CPU policy7 governor',
-              subtitle: 'Big cluster',
-              trailing: OwnedBadge(owned: controller.owned.contains('cpuGovernor')),
-              child: Wrap(
-                spacing: 8,
-                children: [
-                  for (final governor in governors)
-                    ChoiceChip(
-                      label: Text(governor),
-                      selected: false,
-                      disabledColor: DashColors.surfaceHigh,
-                      onSelected: controller.busy
-                          ? null
-                          : (_) => controller.setCpuGovernor(7, governor),
-                    ),
-                ],
-              ),
-            ),
-            const SizedBox(height: 12),
-            SurfaceCard(
-              title: 'CPU policy7 range',
-              subtitle: '${minKHz ~/ 1000} - ${maxKHz ~/ 1000} kHz available',
-              trailing: OwnedBadge(owned: controller.owned.contains('cpuRange')),
-              child: _RangeControl(
-                label: 'Min / max',
-                minValue: minKHz ~/ 1000,
-                maxValue: maxKHz ~/ 1000,
-                low: (minKHz ~/ 1000),
-                high: (maxKHz ~/ 1000),
-                unit: 'MHz',
-                enabled: !controller.busy,
-                onChanged: (low, high) =>
-                    controller.setCpuRange(7, low * 1000, high * 1000),
-              ),
-            ),
+            for (final policy in controller.cpuPolicies) ...[
+              const SizedBox(height: 12),
+              _CpuClusterCard(policy: policy, controller: controller),
+            ],
             const SizedBox(height: 12),
             SurfaceCard(
               title: 'MediaTek FPSGO',
@@ -133,7 +98,9 @@ class PerformanceScreen extends StatelessWidget {
                     : (enabled) => controller.setFpsgo(enabled),
               ),
               child: Text(
-                controller.fpsgo == null ? 'Node unavailable' : 'Enabled: ${controller.fpsgo}',
+                controller.fpsgo == null
+                    ? 'Node unavailable'
+                    : 'Enabled: ${controller.fpsgo}',
                 style: Theme.of(context).textTheme.bodySmall,
               ),
             ),
@@ -188,15 +155,19 @@ class _RangeControlState extends State<_RangeControl> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        Text('${widget.label}: $_low - $_high ${widget.unit}',
-            style: const TextStyle(color: DashColors.text)),
+        Text(
+          '${widget.label}: $_low - $_high ${widget.unit}',
+          style: const TextStyle(color: DashColors.text),
+        ),
         Slider(
           value: _low.toDouble(),
           min: widget.minValue.toDouble(),
           max: widget.maxValue.toDouble(),
           divisions: widget.maxValue - widget.minValue,
           onChanged: widget.enabled
-              ? (value) => setState(() => _low = value.toInt().clamp(widget.minValue, _high))
+              ? (value) => setState(
+                  () => _low = value.toInt().clamp(widget.minValue, _high),
+                )
               : null,
           onChangeEnd: (_) => widget.onChanged(_low, _high),
         ),
@@ -206,11 +177,78 @@ class _RangeControlState extends State<_RangeControl> {
           max: widget.maxValue.toDouble(),
           divisions: widget.maxValue - widget.minValue,
           onChanged: widget.enabled
-              ? (value) => setState(() => _high = value.toInt().clamp(_low, widget.maxValue))
+              ? (value) => setState(
+                  () => _high = value.toInt().clamp(_low, widget.maxValue),
+                )
               : null,
           onChangeEnd: (_) => widget.onChanged(_low, _high),
         ),
       ],
+    );
+  }
+}
+
+/// Governor and frequency range for one CPU cluster.
+class _CpuClusterCard extends StatelessWidget {
+  const _CpuClusterCard({required this.policy, required this.controller});
+
+  final int policy;
+  final DashController controller;
+
+  @override
+  Widget build(BuildContext context) {
+    final cluster = controller.cluster(policy);
+    final governors =
+        (cluster['governors'] as List?)
+            ?.map((value) => value.toString())
+            .toList() ??
+        const <String>[];
+    final governor = cluster['governor'] as String?;
+    final minKHz = (cluster['minKHz'] as num?)?.toInt() ?? 0;
+    final maxKHz = (cluster['maxKHz'] as num?)?.toInt() ?? 0;
+    final curKHz = (cluster['curKHz'] as num?)?.toInt() ?? 0;
+    final floor = minKHz ~/ 1000;
+    final ceiling = maxKHz ~/ 1000;
+    return SurfaceCard(
+      title: 'CPU policy$policy',
+      subtitle: '$floor - $ceiling kHz available, now $curKHz kHz',
+      trailing: OwnedBadge(
+        owned:
+            controller.owned.contains('cpuGovernor$policy') ||
+            controller.owned.contains('cpuRange$policy'),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Wrap(
+            spacing: 8,
+            children: [
+              for (final name in governors)
+                ChoiceChip(
+                  label: Text(name),
+                  selected: governor == name,
+                  disabledColor: DashColors.surfaceHigh,
+                  onSelected: controller.busy
+                      ? null
+                      : (_) => controller.setCpuGovernor(policy, name),
+                ),
+            ],
+          ),
+          const SizedBox(height: 8),
+          if (floor > 0 && ceiling > floor)
+            _RangeControl(
+              label: 'Min / max',
+              minValue: floor,
+              maxValue: ceiling,
+              low: floor,
+              high: ceiling,
+              unit: 'MHz',
+              enabled: !controller.busy,
+              onChanged: (low, high) =>
+                  controller.setCpuRange(policy, low * 1000, high * 1000),
+            ),
+        ],
+      ),
     );
   }
 }

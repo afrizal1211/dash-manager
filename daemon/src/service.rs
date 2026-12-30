@@ -9,7 +9,7 @@ use crate::dash;
 use crate::display;
 use crate::memory;
 use crate::node;
-use crate::per_app::{Control, Profile, Target};
+use crate::per_app::{Control, Profile, Target, is_cpu_policy};
 use crate::protocol;
 use crate::store;
 use serde_json::{Value, json};
@@ -55,17 +55,26 @@ fn service() -> std::sync::MutexGuard<'static, Service> {
 }
 
 /// The bit a control occupies in the ownership mask reported to the app.
+///
+/// A CPU control is one bit per policy: the index of the policy in
+/// [`dash::CPU_POLICIES`] decides which, so three clusters never collide.
 pub fn control_bit(control: &Control) -> u32 {
+    let policy_slot = |policy: i32| {
+        dash::CPU_POLICIES
+            .iter()
+            .position(|known| *known == policy)
+            .map(|index| index as u32)
+    };
     match control {
         Control::Gpu => 1 << 0,
         Control::GpuRange => 1 << 1,
         Control::GpuGovernor => 1 << 2,
-        Control::CpuRange => 1 << 3,
-        Control::CpuGovernor => 1 << 4,
-        Control::CpuOnline => 1 << 5,
-        Control::UfsScheduler => 1 << 6,
-        Control::Brightness => 1 << 7,
-        Control::Swappiness => 1 << 8,
+        Control::CpuRange(policy) => 1 << (3 + policy_slot(*policy).unwrap_or(0) * 2),
+        Control::CpuGovernor(policy) => 1 << (4 + policy_slot(*policy).unwrap_or(0) * 2),
+        Control::CpuOnline => 1 << 9,
+        Control::UfsScheduler => 1 << 10,
+        Control::Brightness => 1 << 11,
+        Control::Swappiness => 1 << 12,
     }
 }
 
@@ -78,16 +87,27 @@ fn validate_control(control: &Control, target: &Target) -> Result<(), String> {
         }
         (Control::GpuRange, Target::GpuRange { min_hz, max_hz }) if min_hz <= max_hz => Ok(()),
         (Control::GpuRange, Target::GpuRange { .. }) => Err("GPU minimum is above maximum".into()),
-        (Control::CpuRange, Target::CpuRange { min_khz, max_khz })
-            if min_khz <= max_khz && *max_khz > 0 =>
+        (
+            Control::CpuRange(a),
+            Target::CpuRange {
+                policy: b,
+                min_khz,
+                max_khz,
+            },
+        ) if a == b && min_khz <= max_khz && *max_khz > 0 => Ok(()),
+        (Control::CpuRange(_), Target::CpuRange { .. }) => {
+            Err("CPU minimum is above maximum, or the policy does not match".into())
+        }
+        (Control::GpuGovernor, Target::GpuGovernor(name)) if !name.is_empty() => Ok(()),
+        (Control::GpuGovernor, _) => Err("empty GPU governor".into()),
+        (Control::CpuGovernor(a), Target::CpuGovernor { policy: b, name })
+            if a == b && !name.is_empty() =>
         {
             Ok(())
         }
-        (Control::CpuRange, Target::CpuRange { .. }) => Err("CPU minimum is above maximum".into()),
-        (Control::GpuGovernor, Target::GpuGovernor(name)) if !name.is_empty() => Ok(()),
-        (Control::GpuGovernor, _) => Err("empty GPU governor".into()),
-        (Control::CpuGovernor, Target::CpuGovernor(name)) if !name.is_empty() => Ok(()),
-        (Control::CpuGovernor, _) => Err("empty CPU governor".into()),
+        (Control::CpuGovernor(_), _) => {
+            Err("empty CPU governor, or the policy does not match".into())
+        }
         (Control::CpuOnline, Target::CpuOnline(cores)) if cores.is_empty() => {
             Err("cpu_online must keep at least one core online".into())
         }
@@ -125,8 +145,8 @@ impl Service {
     }
 
     /// The controls currently owned, by name.
-    pub fn owned_names(&self) -> Vec<&'static str> {
-        self.owned.keys().map(|control| control.name()).collect()
+    pub fn owned_names(&self) -> Vec<String> {
+        self.owned.keys().map(Control::name).collect()
     }
 
     fn install_original(&mut self, control: Control, original: Original, owner: Owner) {
@@ -149,13 +169,13 @@ impl Service {
                 .get(&control)
                 .is_some_and(|entry| entry.owner == Owner::Global)
         {
-            self.release(control)?;
+            self.release(control.clone())?;
         }
 
         match (&control, &target) {
             (Control::Swappiness, Target::Swappiness(value)) => {
                 self.install_original(
-                    control,
+                    control.clone(),
                     Original::Text(memory::swappiness()?.to_string()),
                     owner,
                 );
@@ -163,7 +183,7 @@ impl Service {
             }
             (Control::Brightness, Target::Brightness(level)) => {
                 self.install_original(
-                    control,
+                    control.clone(),
                     Original::Text(display::level()?.to_string()),
                     owner,
                 );
@@ -171,60 +191,46 @@ impl Service {
             }
             (Control::GpuRange, Target::GpuRange { min_hz, max_hz }) => {
                 let (floor, ceiling) = crate::gpu::live()?;
-                self.install_original(control, Original::Text(format!("{floor} {ceiling}")), owner);
+                self.install_original(
+                    control.clone(),
+                    Original::Text(format!("{floor} {ceiling}")),
+                    owner,
+                );
                 crate::gpu::apply_range(*min_hz, *max_hz)?;
             }
-            (Control::CpuRange, Target::CpuRange { min_khz, max_khz }) => {
-                let cluster = Cluster::read(7)?;
-                let live_min = node::read_number(&dash::policy_dir(7).join("scaling_min_freq"))?;
-                let live_max = node::read_number(&dash::policy_dir(7).join("scaling_max_freq"))?;
+            (
+                Control::CpuRange(_),
+                Target::CpuRange {
+                    policy,
+                    min_khz,
+                    max_khz,
+                },
+            ) => {
+                let cluster = Cluster::read(*policy)?;
+                let live_min =
+                    node::read_number(&dash::policy_dir(*policy).join("scaling_min_freq"))?;
+                let live_max =
+                    node::read_number(&dash::policy_dir(*policy).join("scaling_max_freq"))?;
                 self.install_original(
-                    control,
+                    control.clone(),
                     Original::Text(format!("{live_min} {live_max}")),
                     owner,
                 );
                 cluster.apply_range(i64::from(*min_khz), i64::from(*max_khz))?;
             }
-            (Control::CpuGovernor, Target::CpuGovernor(name)) => {
-                let cluster = Cluster::read(7)?;
-                let live = node::read(&dash::policy_dir(7).join("scaling_governor"))?;
-                self.install_original(control, Original::Text(live), owner);
+            (Control::CpuGovernor(_), Target::CpuGovernor { policy, name }) => {
+                let cluster = Cluster::read(*policy)?;
+                let live = node::read(&dash::policy_dir(*policy).join("scaling_governor"))?;
+                self.install_original(control.clone(), Original::Text(live), owner);
                 cluster.apply_governor(name)?;
-            }
-            (Control::GpuGovernor, Target::GpuGovernor(name)) => {
-                let (_choices, live) = crate::gpu::governor()?;
-                self.install_original(control, Original::Text(live), owner);
-                crate::gpu::set_governor(name)?;
-            }
-            (Control::CpuOnline, Target::CpuOnline(cores)) => {
-                let original = crate::cpu::online()?;
-                let original = original
-                    .iter()
-                    .filter(|(_, online)| *online)
-                    .map(|(core, _)| core.to_string())
-                    .collect::<Vec<_>>()
-                    .join(" ");
-                self.install_original(control, Original::Text(original), owner);
-                // Offline first so the listed cores are the only ones left
-                // online; then online so a core the profile wants is never
-                // accidentally left off.
-                for core in dash::CPU_CORES {
-                    if !cores.contains(&core) {
-                        crate::cpu::set_online(core, false)?;
-                    }
-                }
-                for core in cores {
-                    crate::cpu::set_online(*core, true)?;
-                }
-            }
-            (Control::UfsScheduler, Target::UfsScheduler(name)) => {
-                let (_, live) = crate::ufs::schedulers()?;
-                self.install_original(control, Original::Text(live), owner);
-                crate::ufs::apply(name)?;
             }
             (Control::Gpu, Target::Gpu(profile)) => {
                 let (floor, ceiling) = crate::gpu::live()?;
-                self.install_original(control, Original::Text(format!("{floor} {ceiling}")), owner);
+                self.install_original(
+                    control.clone(),
+                    Original::Text(format!("{floor} {ceiling}")),
+                    owner,
+                );
                 if *profile == 0 {
                     crate::gpu::release()?;
                 } else {
@@ -281,7 +287,7 @@ impl Service {
                     crate::gpu::apply_range(floor, ceiling)?;
                 }
             }
-            (Control::CpuRange, Original::Text(value)) => {
+            (Control::CpuRange(policy), Original::Text(value)) => {
                 let mut parts = value.split_whitespace();
                 let min = parts
                     .next()
@@ -292,11 +298,11 @@ impl Service {
                     .and_then(|v| v.parse::<i64>().ok())
                     .unwrap_or(0);
                 if min > 0 && max >= min {
-                    Cluster::read(7)?.apply_range(min, max)?;
+                    Cluster::read(policy)?.apply_range(min, max)?;
                 }
             }
-            (Control::CpuGovernor, Original::Text(value)) => {
-                Cluster::read(7)?.apply_governor(&value)?;
+            (Control::CpuGovernor(policy), Original::Text(value)) => {
+                Cluster::read(policy)?.apply_governor(&value)?;
             }
             (Control::GpuGovernor, Original::Text(value)) => {
                 crate::gpu::set_governor(&value)?;
@@ -331,7 +337,7 @@ impl Service {
             .owned
             .iter()
             .filter(|(_, entry)| owner.is_none_or(|wanted| entry.owner == wanted))
-            .map(|(control, _)| *control)
+            .map(|(control, _)| control.clone())
             .collect();
         let mut errors = Vec::new();
         for control in controls {
@@ -347,8 +353,11 @@ impl Service {
 }
 
 /// Is a global write to `control` allowed while a profile owns it?
-pub fn global_write_allowed(owned: &[&str], control: &str) -> bool {
-    !owned.contains(&control)
+///
+/// Ownership is per control, so the CPU range and governor of one policy are
+/// blocked only by that same policy, never by a sibling cluster.
+pub fn global_write_allowed(owned: &[String], control: &str) -> bool {
+    !owned.iter().any(|name| name == control)
 }
 
 impl Service {
@@ -490,9 +499,20 @@ fn get(target: &str) -> Result<Value, String> {
             for policy in dash::CPU_POLICIES {
                 let cluster = Cluster::read(policy)?;
                 let (min, max) = cluster.bounds();
+                let base = dash::policy_dir(policy);
+                let governor = node::read(&base.join("scaling_governor"))?;
+                // The active frequency moves constantly, so a missing node is
+                // reported as 0 rather than failing the whole read.
+                let current = node::read_number(&base.join("scaling_cur_freq")).unwrap_or(0);
                 clusters.insert(
                     policy.to_string(),
-                    json!({"minKHz": min, "maxKHz": max, "governors": cluster.governors}),
+                    json!({
+                        "minKHz": min,
+                        "maxKHz": max,
+                        "curKHz": current,
+                        "governor": governor,
+                        "governors": cluster.governors,
+                    }),
                 );
             }
             let cores: Vec<bool> = crate::cpu::online()?
@@ -600,12 +620,19 @@ fn set(rest: &str) -> Result<Value, String> {
                 return Err("expected policy, minimum and maximum".into());
             }
             let policy: i32 = parts[0].parse().map_err(|_| "bad policy".to_string())?;
-            if policy != 7 {
-                return Err("only policy7 is wired for CPU range".into());
+            if !is_cpu_policy(policy) {
+                return Err(format!("policy{policy} is not a Dash cluster"));
             }
             let min_khz: u32 = parts[1].parse().map_err(|_| "bad minimum".to_string())?;
             let max_khz: u32 = parts[2].parse().map_err(|_| "bad maximum".to_string())?;
-            service.apply_global(Control::CpuRange, Target::CpuRange { min_khz, max_khz })?;
+            service.apply_global(
+                Control::CpuRange(policy),
+                Target::CpuRange {
+                    policy,
+                    min_khz,
+                    max_khz,
+                },
+            )?;
             Ok(json!({"policy": policy, "minKHz": min_khz, "maxKHz": max_khz}))
         }
         "cpu.governor" => {
@@ -614,11 +641,17 @@ fn set(rest: &str) -> Result<Value, String> {
                 return Err("expected policy and governor".into());
             }
             let policy: i32 = parts[0].parse().map_err(|_| "bad policy".to_string())?;
-            if policy != 7 {
-                return Err("only policy7 is wired for CPU governor".into());
+            if !is_cpu_policy(policy) {
+                return Err(format!("policy{policy} is not a Dash cluster"));
             }
             let name = parts[1].to_string();
-            service.apply_global(Control::CpuGovernor, Target::CpuGovernor(name.clone()))?;
+            service.apply_global(
+                Control::CpuGovernor(policy),
+                Target::CpuGovernor {
+                    policy,
+                    name: name.clone(),
+                },
+            )?;
             Ok(json!({"policy": policy, "governor": name}))
         }
         "fpsgo" => {
@@ -726,7 +759,7 @@ mod tests {
 
     #[test]
     fn a_global_write_is_refused_for_an_owned_control() {
-        let owned = ["gpu", "brightness"];
+        let owned = ["gpu".to_string(), "brightness".to_string()];
         assert!(!global_write_allowed(&owned, "gpu"));
         assert!(!global_write_allowed(&owned, "brightness"));
         assert!(global_write_allowed(&owned, "swappiness"));
@@ -737,10 +770,24 @@ mod tests {
         assert_eq!(control_bit(&Control::Gpu), 1 << 0);
         assert_eq!(control_bit(&Control::GpuRange), 1 << 1);
         assert_eq!(control_bit(&Control::GpuGovernor), 1 << 2);
-        assert_eq!(control_bit(&Control::CpuOnline), 1 << 5);
-        assert_eq!(control_bit(&Control::UfsScheduler), 1 << 6);
-        assert_eq!(control_bit(&Control::Brightness), 1 << 7);
-        assert_eq!(control_bit(&Control::Swappiness), 1 << 8);
+        assert_eq!(control_bit(&Control::CpuOnline), 1 << 9);
+        assert_eq!(control_bit(&Control::UfsScheduler), 1 << 10);
+        assert_eq!(control_bit(&Control::Brightness), 1 << 11);
+        assert_eq!(control_bit(&Control::Swappiness), 1 << 12);
+    }
+
+    #[test]
+    fn every_cpu_cluster_has_its_own_ownership_bits() {
+        let mut bits = Vec::new();
+        for policy in dash::CPU_POLICIES {
+            bits.push(control_bit(&Control::CpuRange(policy)));
+            bits.push(control_bit(&Control::CpuGovernor(policy)));
+        }
+        bits.sort_unstable();
+        bits.dedup();
+        assert_eq!(bits.len(), dash::CPU_POLICIES.len() * 2, "{bits:?}");
+        assert_eq!(Control::CpuRange(0).name(), "cpuRange0");
+        assert_eq!(Control::CpuGovernor(7).name(), "cpuGovernor7");
     }
 
     #[test]

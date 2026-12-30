@@ -12,6 +12,27 @@ import 'package:flutter/foundation.dart';
 
 import 'daemon_client.dart';
 
+/// One CPU cluster inside a stored profile, matching `per_app::CpuCluster`.
+@immutable
+class CpuClusterData {
+  const CpuClusterData({this.governor, this.range});
+
+  final String? governor;
+  final List<int>? range;
+
+  factory CpuClusterData.fromJson(Map<String, dynamic> json) => CpuClusterData(
+    governor: json['governor'] as String?,
+    range: (json['range'] as List?)
+        ?.map((value) => (value as num).toInt())
+        .toList(),
+  );
+
+  Map<String, dynamic> toJson() => {
+    if (governor != null) 'governor': governor,
+    if (range != null) 'range': range,
+  };
+}
+
 /// One stored per-app profile, matching `per_app::Profile` in the daemon.
 @immutable
 class AppProfileData {
@@ -20,8 +41,7 @@ class AppProfileData {
     this.gpu,
     this.gpuRange,
     this.gpuGovernor,
-    this.cpu7Governor,
-    this.cpu7Range,
+    this.cpu = const {},
     this.cpuOnline,
     this.ufsScheduler,
     this.brightness,
@@ -32,15 +52,15 @@ class AppProfileData {
   final int? gpu;
   final List<int>? gpuRange;
   final String? gpuGovernor;
-  final String? cpu7Governor;
-  final List<int>? cpu7Range;
+
+  /// Per-cluster CPU settings keyed by policy ("0", "4", "7").
+  final Map<String, CpuClusterData> cpu;
   final List<int>? cpuOnline;
   final String? ufsScheduler;
   final int? brightness;
   final int? swappiness;
 
   factory AppProfileData.fromJson(Map<String, dynamic> json) {
-    final cpu = json['cpu_7'] as Map<String, dynamic>?;
     return AppProfileData(
       enabled: json['enabled'] as bool? ?? true,
       gpu: (json['gpu'] as num?)?.toInt(),
@@ -48,10 +68,14 @@ class AppProfileData {
           ?.map((value) => (value as num).toInt())
           .toList(),
       gpuGovernor: json['gpu_governor'] as String?,
-      cpu7Governor: cpu?['governor'] as String?,
-      cpu7Range: (cpu?['range'] as List?)
-          ?.map((value) => (value as num).toInt())
-          .toList(),
+      cpu:
+          (json['cpu'] as Map<String, dynamic>?)?.map(
+            (policy, value) => MapEntry(
+              policy,
+              CpuClusterData.fromJson(value as Map<String, dynamic>),
+            ),
+          ) ??
+          const {},
       cpuOnline: (json['cpu_online'] as List?)
           ?.map((value) => (value as num).toInt())
           .toList(),
@@ -66,11 +90,10 @@ class AppProfileData {
     if (gpu != null) map['gpu'] = gpu;
     if (gpuRange != null) map['gpu_range'] = gpuRange;
     if (gpuGovernor != null) map['gpu_governor'] = gpuGovernor;
-    if (cpu7Governor != null || cpu7Range != null) {
-      map['cpu_7'] = <String, dynamic>{
-        if (cpu7Governor != null) 'governor': cpu7Governor,
-        if (cpu7Range != null) 'range': cpu7Range,
-      };
+    if (cpu.isNotEmpty) {
+      map['cpu'] = cpu.map(
+        (policy, cluster) => MapEntry(policy, cluster.toJson()),
+      );
     }
     if (cpuOnline != null) map['cpu_online'] = cpuOnline;
     if (ufsScheduler != null) map['ufs_scheduler'] = ufsScheduler;
@@ -83,8 +106,7 @@ class AppProfileData {
       gpu == null &&
       gpuRange == null &&
       gpuGovernor == null &&
-      cpu7Governor == null &&
-      cpu7Range == null &&
+      cpu.isEmpty &&
       cpuOnline == null &&
       ufsScheduler == null &&
       brightness == null &&
@@ -143,6 +165,20 @@ class DashController extends ChangeNotifier {
   String? get gpuGovernor => settings['gpuGovernor'] as String?;
 
   String? get ufsScheduler => settings['ufsScheduler'] as String?;
+
+  /// The cpufreq policies this board publishes, smallest first.
+  List<int> get cpuPolicies {
+    final clusters = cpu['clusters'] as Map<String, dynamic>?;
+    if (clusters == null) return const [];
+    final policies = clusters.keys.map(int.tryParse).nonNulls.toList()..sort();
+    return policies;
+  }
+
+  /// One cluster's live state, keyed by policy number.
+  Map<String, dynamic> cluster(int policy) =>
+      (cpu['clusters'] as Map<String, dynamic>?)?[policy.toString()]
+          as Map<String, dynamic>? ??
+      const {};
 
   /// The cores the kernel reports online, for cpu1..cpu7, in order.
   List<bool> get coresOnline =>

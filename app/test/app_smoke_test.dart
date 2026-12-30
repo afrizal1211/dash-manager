@@ -36,16 +36,22 @@ Map<String, dynamic> _cpu() => {
     '0': {
       'minKHz': 339000,
       'maxKHz': 2400000,
+      'curKHz': 339000,
+      'governor': 'sugov_ext',
       'governors': ['sugov_ext', 'performance'],
     },
     '4': {
       'minKHz': 622000,
       'maxKHz': 3300000,
+      'curKHz': 622000,
+      'governor': 'sugov_ext',
       'governors': ['sugov_ext', 'performance'],
     },
     '7': {
       'minKHz': 798000,
       'maxKHz': 3730000,
+      'curKHz': 798000,
+      'governor': 'sugov_ext',
       'governors': ['sugov_ext', 'performance', 'powersave'],
     },
   },
@@ -226,6 +232,111 @@ void main() {
     final profile = payload['profile'] as Map<String, dynamic>;
     expect(profile.containsKey('gpu'), isFalse);
     expect(profile.containsKey('gpu_range'), isTrue);
+    controller.dispose();
+  });
+
+  test('a profile carries one CPU cluster per policy', () {
+    final data = AppProfileData.fromJson({
+      'enabled': true,
+      'cpu': {
+        '0': {'governor': 'performance'},
+        '7': {
+          'range': [1000000, 3000000],
+        },
+      },
+    });
+    expect(data.cpu.keys, ['0', '7']);
+    expect(data.toJson()['cpu'], {
+      '0': {'governor': 'performance'},
+      '7': {
+        'range': [1000000, 3000000],
+      },
+    });
+    expect(data.isEmpty, isFalse);
+  });
+
+  testWidgets('every CPU cluster gets its own performance card', (
+    tester,
+  ) async {
+    final sent = <String>[];
+    mockDaemon(sent: sent);
+    final controller = makeController();
+    await pumpApp(tester, controller);
+
+    await tester.tap(find.text('Performance'));
+    await tester.pumpAndSettle();
+
+    for (final policy in [0, 4, 7]) {
+      await tester.scrollUntilVisible(
+        find.text('CPU policy$policy'),
+        200,
+        scrollable: find.byType(Scrollable).first,
+      );
+      expect(find.text('CPU policy$policy'), findsOneWidget);
+    }
+
+    // The governor chip of policy4 acts on policy4, not the big cluster.
+    final card = find.ancestor(
+      of: find.text('CPU policy4'),
+      matching: find.byType(SurfaceCard),
+    );
+    final chip = find.descendant(
+      of: card,
+      matching: find.widgetWithText(ChoiceChip, 'performance'),
+    );
+    await tester.ensureVisible(chip);
+    await tester.pumpAndSettle();
+    await tester.tap(chip);
+    await tester.pumpAndSettle();
+    expect(sent, contains('SET cpu.governor 4 performance'));
+    controller.dispose();
+  });
+
+  testWidgets('the per-app editor saves each CPU cluster separately', (
+    tester,
+  ) async {
+    final sent = <String>[];
+    mockDaemon(sent: sent);
+    final controller = makeController();
+    await pumpApp(tester, controller);
+
+    await tester.tap(find.text('Per-App'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Add'));
+    await tester.pumpAndSettle();
+
+    await tester.enterText(find.byType(TextField).first, 'com.game');
+    // The dialog is long, so the CPU cluster switch has to be scrolled into
+    // view before it can be tapped.
+    final cpu0 = find.text('CPU policy0 governor');
+    await tester.scrollUntilVisible(
+      cpu0,
+      200,
+      scrollable: find.byType(Scrollable).last,
+    );
+    await tester.pumpAndSettle();
+    final cpu0Switch = find.descendant(
+      of: find.ancestor(of: cpu0, matching: find.byType(SwitchListTile)),
+      matching: find.byType(Switch),
+    );
+    await tester.ensureVisible(cpu0Switch);
+    await tester.pumpAndSettle();
+    await tester.tap(cpu0Switch);
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('Save & apply'));
+    await tester.pumpAndSettle();
+
+    final writes = sent.where((line) => line.startsWith('SET app.profile '));
+    expect(writes, hasLength(1));
+    final payload =
+        jsonDecode(writes.first.substring('SET app.profile '.length))
+            as Map<String, dynamic>;
+    final cpu =
+        (payload['profile'] as Map<String, dynamic>)['cpu']
+            as Map<String, dynamic>;
+    expect(cpu.keys, ['0']);
+    expect((cpu['0'] as Map<String, dynamic>)['governor'], 'performance');
     controller.dispose();
   });
 

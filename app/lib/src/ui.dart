@@ -27,7 +27,8 @@ class DashScope extends InheritedNotifier<DashController> {
 class DashView extends StatelessWidget {
   const DashView({super.key, required this.builder});
 
-  final Widget Function(BuildContext context, DashController controller) builder;
+  final Widget Function(BuildContext context, DashController controller)
+  builder;
 
   @override
   Widget build(BuildContext context) {
@@ -145,10 +146,16 @@ class SurfaceCard extends StatelessWidget {
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Text(title, style: Theme.of(context).textTheme.titleMedium),
+                      Text(
+                        title,
+                        style: Theme.of(context).textTheme.titleMedium,
+                      ),
                       if (subtitle case final text?) ...[
                         const SizedBox(height: 2),
-                        Text(text, style: Theme.of(context).textTheme.bodySmall),
+                        Text(
+                          text,
+                          style: Theme.of(context).textTheme.bodySmall,
+                        ),
                       ],
                     ],
                   ),
@@ -224,7 +231,12 @@ class ErrorBanner extends StatelessWidget {
         children: [
           const Icon(Icons.error_outline, color: DashColors.danger, size: 18),
           const SizedBox(width: 10),
-          Expanded(child: Text(message, style: const TextStyle(color: DashColors.danger))),
+          Expanded(
+            child: Text(
+              message,
+              style: const TextStyle(color: DashColors.danger),
+            ),
+          ),
         ],
       ),
     );
@@ -242,8 +254,9 @@ class OwnedBadge extends StatelessWidget {
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
       decoration: BoxDecoration(
-        color: (owned ? DashColors.warn : DashColors.accent)
-            .withValues(alpha: 0.14),
+        color: (owned ? DashColors.warn : DashColors.accent).withValues(
+          alpha: 0.14,
+        ),
         borderRadius: BorderRadius.circular(8),
       ),
       child: Text(

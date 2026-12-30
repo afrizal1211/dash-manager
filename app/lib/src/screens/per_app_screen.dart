@@ -132,8 +132,7 @@ extension on AppProfileData {
     gpu: gpu,
     gpuRange: gpuRange,
     gpuGovernor: gpuGovernor,
-    cpu7Governor: cpu7Governor,
-    cpu7Range: cpu7Range,
+    cpu: cpu,
     cpuOnline: cpuOnline,
     ufsScheduler: ufsScheduler,
     brightness: brightness,
@@ -168,8 +167,11 @@ class _ProfileTile extends StatelessWidget {
       if (data.gpu != null) 'GPU ${data.gpu}',
       if (data.gpuRange != null) 'GPU range',
       if (data.gpuGovernor != null) 'GPU ${data.gpuGovernor}',
-      if (data.cpu7Governor != null) data.cpu7Governor!,
-      if (data.cpu7Range != null) 'CPU range',
+      for (final MapEntry(key: policy, value: cluster) in data.cpu.entries)
+        if (cluster.governor != null)
+          'cpu$policy ${cluster.governor}'
+        else
+          'cpu$policy range',
       if (data.cpuOnline != null) 'Cores ${data.cpuOnline!.join(',')}',
       if (data.ufsScheduler != null) 'UFS ${data.ufsScheduler}',
       if (data.brightness != null) 'Brightness ${data.brightness}',
@@ -268,11 +270,11 @@ class _ProfileEditorState extends State<_ProfileEditor> {
   late int _gpuMax;
   late bool _useGpuGovernor;
   late String _gpuGovernor;
-  late bool _useCpuGovernor;
-  late String _cpuGovernor;
-  late bool _useCpuRange;
-  late int _cpuMin;
-  late int _cpuMax;
+  final _useCpuGovernor = <int, bool>{};
+  final _cpuGovernor = <int, String>{};
+  final _useCpuRange = <int, bool>{};
+  final _cpuMin = <int, int>{};
+  final _cpuMax = <int, int>{};
   late bool _useCpuOnline;
   late List<int> _cpuOnline;
   late bool _useUfsScheduler;
@@ -296,11 +298,15 @@ class _ProfileEditorState extends State<_ProfileEditor> {
     _gpuMax = data.gpuRange?.last ?? 1612;
     _useGpuGovernor = data.gpuGovernor != null;
     _gpuGovernor = data.gpuGovernor ?? 'performance';
-    _useCpuGovernor = data.cpu7Governor != null;
-    _cpuGovernor = data.cpu7Governor ?? 'performance';
-    _useCpuRange = data.cpu7Range != null;
-    _cpuMin = data.cpu7Range?.first ?? 798;
-    _cpuMax = data.cpu7Range?.last ?? 3730;
+    for (final policy in widget.controller.cpuPolicies) {
+      final cluster = data.cpu[policy.toString()];
+      final (floor, ceiling) = _clusterBounds(policy);
+      _useCpuGovernor[policy] = cluster?.governor != null;
+      _cpuGovernor[policy] = cluster?.governor ?? 'performance';
+      _useCpuRange[policy] = cluster?.range != null;
+      _cpuMin[policy] = cluster?.range?.first ?? floor;
+      _cpuMax[policy] = cluster?.range?.last ?? ceiling;
+    }
     _useCpuOnline = data.cpuOnline != null;
     _cpuOnline = data.cpuOnline ?? const [1, 2, 3, 4, 5, 6, 7];
     _useUfsScheduler = data.ufsScheduler != null;
@@ -315,6 +321,64 @@ class _ProfileEditorState extends State<_ProfileEditor> {
   void dispose() {
     _package.dispose();
     super.dispose();
+  }
+
+  /// The published frequency bounds of one cluster, in MHz, kept usable
+  /// even when the daemon has no cluster data yet.
+  (int, int) _clusterBounds(int policy) {
+    final cluster = widget.controller.cluster(policy);
+    final floor = ((cluster['minKHz'] as num?)?.toInt() ?? 0) ~/ 1000;
+    final ceiling = ((cluster['maxKHz'] as num?)?.toInt() ?? 0) ~/ 1000;
+    if (floor <= 0 || ceiling <= floor) return (1, floor > 0 ? floor + 1 : 2);
+    return (floor, ceiling);
+  }
+
+  /// The governor and range editor for one CPU cluster.
+  List<Widget> _cpuClusterControls(int policy) {
+    final governors =
+        (widget.controller.cluster(policy)['governors'] as List?)
+            ?.map((value) => value.toString())
+            .toList() ??
+        const ['sugov_ext', 'performance', 'powersave'];
+    final (floor, ceiling) = _clusterBounds(policy);
+    final governor = _cpuGovernor[policy] ?? 'performance';
+    return [
+      SwitchListTile(
+        contentPadding: EdgeInsets.zero,
+        title: Text('CPU policy$policy governor'),
+        value: _useCpuGovernor[policy] ?? false,
+        onChanged: (value) => setState(() => _useCpuGovernor[policy] = value),
+      ),
+      if (_useCpuGovernor[policy] == true)
+        DropdownButtonFormField<String>(
+          initialValue: governors.contains(governor)
+              ? governor
+              : governors.first,
+          items: [
+            for (final value in governors)
+              DropdownMenuItem(value: value, child: Text(value)),
+          ],
+          onChanged: (value) => setState(
+            () => _cpuGovernor[policy] = value ?? _cpuGovernor[policy] ?? '',
+          ),
+        ),
+      _ToggleSlider(
+        title: 'CPU policy$policy max (MHz)',
+        enabled: _useCpuRange[policy] ?? false,
+        onToggle: (value) => setState(() => _useCpuRange[policy] = value),
+        value: (_cpuMax[policy] ?? ceiling).clamp(floor, ceiling).toDouble(),
+        min: floor.toDouble(),
+        max: ceiling.toDouble(),
+        label:
+            '${_cpuMin[policy] ?? floor} - ${_cpuMax[policy] ?? ceiling} MHz',
+        onChanged: (value) => setState(
+          () => _cpuMax[policy] = value.toInt().clamp(
+            _cpuMin[policy] ?? floor,
+            ceiling,
+          ),
+        ),
+      ),
+    ];
   }
 
   Future<void> _pickApp() async {
@@ -348,8 +412,18 @@ class _ProfileEditorState extends State<_ProfileEditor> {
           ? [_gpuMin * 1_000_000, _gpuMax * 1_000_000]
           : null,
       gpuGovernor: _useGpuGovernor ? _gpuGovernor : null,
-      cpu7Governor: _useCpuGovernor ? _cpuGovernor : null,
-      cpu7Range: _useCpuRange ? [_cpuMin * 1000, _cpuMax * 1000] : null,
+      cpu: {
+        for (final policy in widget.controller.cpuPolicies)
+          if (_useCpuGovernor[policy] == true || _useCpuRange[policy] == true)
+            '$policy': CpuClusterData(
+              governor: _useCpuGovernor[policy] == true
+                  ? _cpuGovernor[policy]
+                  : null,
+              range: _useCpuRange[policy] == true
+                  ? [_cpuMin[policy]! * 1000, _cpuMax[policy]! * 1000]
+                  : null,
+            ),
+      },
       cpuOnline: _useCpuOnline ? _cpuOnline : null,
       ufsScheduler: _useUfsScheduler ? _ufsScheduler : null,
       brightness: _useBrightness ? _brightness : null,
@@ -366,11 +440,6 @@ class _ProfileEditorState extends State<_ProfileEditor> {
 
   @override
   Widget build(BuildContext context) {
-    final governors =
-        ((widget.controller.cpu['clusters'] as Map<String, dynamic>?)?['7']
-                as Map<String, dynamic>?)?['governors']
-            as List? ??
-        const ['sugov_ext', 'performance', 'powersave'];
     final gpuGovernors = widget.controller.gpuGovernors.isEmpty
         ? const ['simple_ondemand', 'performance', 'powersave']
         : widget.controller.gpuGovernors;
@@ -466,37 +535,8 @@ class _ProfileEditorState extends State<_ProfileEditor> {
                   ],
                 ),
               const Divider(color: DashColors.line),
-              SwitchListTile(
-                contentPadding: EdgeInsets.zero,
-                title: const Text('CPU policy7 governor'),
-                value: _useCpuGovernor,
-                onChanged: (value) => setState(() => _useCpuGovernor = value),
-              ),
-              if (_useCpuGovernor)
-                DropdownButtonFormField<String>(
-                  initialValue: _cpuGovernor,
-                  items: [
-                    for (final value in governors)
-                      DropdownMenuItem(
-                        value: value.toString(),
-                        child: Text(value.toString()),
-                      ),
-                  ],
-                  onChanged: (value) =>
-                      setState(() => _cpuGovernor = value ?? _cpuGovernor),
-                ),
-              _ToggleSlider(
-                title: 'CPU policy7 max (MHz)',
-                enabled: _useCpuRange,
-                onToggle: (value) => setState(() => _useCpuRange = value),
-                value: _cpuMax.toDouble(),
-                min: 798,
-                max: 3730,
-                label: '$_cpuMin - $_cpuMax MHz',
-                onChanged: (value) => setState(
-                  () => _cpuMax = value.toInt().clamp(_cpuMin, 3730),
-                ),
-              ),
+              for (final policy in widget.controller.cpuPolicies)
+                ..._cpuClusterControls(policy),
               SwitchListTile(
                 contentPadding: EdgeInsets.zero,
                 title: const Text('CPU cores online'),

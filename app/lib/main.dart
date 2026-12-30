@@ -42,11 +42,11 @@ class _DashManagerAppState extends State<DashManagerApp> {
     _foreground = const EventChannel('dash_manager/foreground')
         .receiveBroadcastStream()
         .listen((event) {
-      final package = event as String?;
-      if (package != null && package.isNotEmpty) {
-        widget.controller.foregroundApp(package);
-      }
-    }, onError: (_) {});
+          final package = event as String?;
+          if (package != null && package.isNotEmpty) {
+            widget.controller.foregroundApp(package);
+          }
+        }, onError: (_) {});
   }
 
   @override
@@ -88,13 +88,21 @@ class _DashManagerAppState extends State<DashManagerApp> {
           onDestinationSelected: (index) => setState(() => _index = index),
           destinations: const [
             NavigationDestination(
-                icon: Icon(Icons.dashboard_outlined), label: 'Overview'),
+              icon: Icon(Icons.dashboard_outlined),
+              label: 'Overview',
+            ),
             NavigationDestination(
-                icon: Icon(Icons.speed_outlined), label: 'Performance'),
+              icon: Icon(Icons.speed_outlined),
+              label: 'Performance',
+            ),
             NavigationDestination(
-                icon: Icon(Icons.tune_outlined), label: 'System'),
+              icon: Icon(Icons.tune_outlined),
+              label: 'System',
+            ),
             NavigationDestination(
-                icon: Icon(Icons.apps_outlined), label: 'Per-App'),
+              icon: Icon(Icons.apps_outlined),
+              label: 'Per-App',
+            ),
           ],
         ),
       ),
@@ -105,9 +113,11 @@ class _DashManagerAppState extends State<DashManagerApp> {
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
   final controller = DashController(DaemonClient(AndroidDaemonTransport()));
-  runApp(MaterialApp(
-    title: 'Dash Manager',
-    theme: dashTheme(),
-    home: DashManagerApp(controller: controller),
-  ));
+  runApp(
+    MaterialApp(
+      title: 'Dash Manager',
+      theme: dashTheme(),
+      home: DashManagerApp(controller: controller),
+    ),
+  );
 }

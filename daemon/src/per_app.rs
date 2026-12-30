@@ -5,18 +5,22 @@
 //! values, remembers the originals, and restores them when the app leaves.
 //! Invalid profiles are refused as a whole, never half-applied.
 
+use crate::dash;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
 
 /// One controllable knob.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+///
+/// The CPU knobs carry the policy they act on, so each of the three clusters
+/// is owned and restored separately.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Control {
     Gpu,
     GpuRange,
     GpuGovernor,
-    CpuRange,
-    CpuGovernor,
+    CpuRange(i32),
+    CpuGovernor(i32),
     CpuOnline,
     UfsScheduler,
     Brightness,
@@ -25,17 +29,17 @@ pub enum Control {
 
 impl Control {
     /// The wire name used in the status report.
-    pub fn name(self) -> &'static str {
+    pub fn name(&self) -> String {
         match self {
-            Self::Gpu => "gpu",
-            Self::GpuRange => "gpuRange",
-            Self::GpuGovernor => "gpuGovernor",
-            Self::CpuRange => "cpuRange",
-            Self::CpuGovernor => "cpuGovernor",
-            Self::CpuOnline => "cpuOnline",
-            Self::UfsScheduler => "ufsScheduler",
-            Self::Brightness => "brightness",
-            Self::Swappiness => "swappiness",
+            Self::Gpu => "gpu".into(),
+            Self::GpuRange => "gpuRange".into(),
+            Self::GpuGovernor => "gpuGovernor".into(),
+            Self::CpuRange(policy) => format!("cpuRange{policy}"),
+            Self::CpuGovernor(policy) => format!("cpuGovernor{policy}"),
+            Self::CpuOnline => "cpuOnline".into(),
+            Self::UfsScheduler => "ufsScheduler".into(),
+            Self::Brightness => "brightness".into(),
+            Self::Swappiness => "swappiness".into(),
         }
     }
 }
@@ -44,10 +48,20 @@ impl Control {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Target {
     Gpu(u8),
-    GpuRange { min_hz: u64, max_hz: u64 },
+    GpuRange {
+        min_hz: u64,
+        max_hz: u64,
+    },
     GpuGovernor(String),
-    CpuRange { min_khz: u32, max_khz: u32 },
-    CpuGovernor(String),
+    CpuRange {
+        policy: i32,
+        min_khz: u32,
+        max_khz: u32,
+    },
+    CpuGovernor {
+        policy: i32,
+        name: String,
+    },
     CpuOnline(Vec<i32>),
     UfsScheduler(String),
     Brightness(u8),
@@ -61,16 +75,23 @@ impl Target {
             Self::Gpu(profile) => json!({"profile": profile}),
             Self::GpuRange { min_hz, max_hz } => json!({"minHz": min_hz, "maxHz": max_hz}),
             Self::GpuGovernor(name) => json!({"governor": name}),
-            Self::CpuRange { min_khz, max_khz } => {
-                json!({"minKHz": min_khz, "maxKHz": max_khz})
-            }
-            Self::CpuGovernor(name) => json!({"governor": name}),
+            Self::CpuRange {
+                policy,
+                min_khz,
+                max_khz,
+            } => json!({"policy": policy, "minKHz": min_khz, "maxKHz": max_khz}),
+            Self::CpuGovernor { policy, name } => json!({"policy": policy, "governor": name}),
             Self::CpuOnline(cores) => json!({"online": cores}),
             Self::UfsScheduler(name) => json!({"scheduler": name}),
             Self::Brightness(level) => json!({"brightness": level}),
             Self::Swappiness(value) => json!({"swappiness": value}),
         }
     }
+}
+
+/// Is `policy` a cluster this board publishes?
+pub fn is_cpu_policy(policy: i32) -> bool {
+    dash::CPU_POLICIES.contains(&policy)
 }
 
 fn default_enabled() -> bool {
@@ -90,9 +111,9 @@ pub struct Profile {
     /// The Mali devfreq governor name.
     #[serde(default)]
     pub gpu_governor: Option<String>,
-    /// The big cluster (policy7) on Dash.
+    /// Per-cluster CPU settings keyed by policy ("0", "4", "7").
     #[serde(default)]
-    pub cpu_7: Option<CpuCluster>,
+    pub cpu: BTreeMap<String, CpuCluster>,
     /// Hotpluggable cores that stay online; others are turned off.
     #[serde(default)]
     pub cpu_online: Option<Vec<i32>>,
@@ -105,7 +126,7 @@ pub struct Profile {
     pub swappiness: Option<u16>,
 }
 
-/// Settings for the policy7 cluster.
+/// Settings for one CPU cluster.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct CpuCluster {
@@ -134,14 +155,24 @@ impl Profile {
         if let Some(name) = &self.gpu_governor {
             controls.push((Control::GpuGovernor, Target::GpuGovernor(name.clone())));
         }
-        if let Some(cluster) = &self.cpu_7 {
+        for (key, cluster) in &self.cpu {
+            let Ok(policy) = key.parse::<i32>() else {
+                continue;
+            };
             if let Some(name) = &cluster.governor {
-                controls.push((Control::CpuGovernor, Target::CpuGovernor(name.clone())));
+                controls.push((
+                    Control::CpuGovernor(policy),
+                    Target::CpuGovernor {
+                        policy,
+                        name: name.clone(),
+                    },
+                ));
             }
             if let Some([min, max]) = cluster.range {
                 controls.push((
-                    Control::CpuRange,
+                    Control::CpuRange(policy),
                     Target::CpuRange {
+                        policy,
                         min_khz: min,
                         max_khz: max,
                     },
@@ -178,6 +209,14 @@ impl Profile {
         if self.gpu.is_some() && self.gpu_range.is_some() {
             return Err("gpu and gpu_range cannot both be set".into());
         }
+        for key in self.cpu.keys() {
+            let policy = key
+                .parse::<i32>()
+                .map_err(|_| format!("cpu key {key:?} is not a policy number"))?;
+            if !is_cpu_policy(policy) {
+                return Err(format!("policy{policy} is not a Dash cluster"));
+            }
+        }
         for (control, target) in self.controls() {
             match (control, target) {
                 (Control::Gpu, Target::Gpu(profile)) if profile <= 3 => {}
@@ -187,18 +226,23 @@ impl Profile {
                 (Control::GpuRange, Target::GpuRange { min_hz, max_hz })
                     if min_hz <= max_hz && max_hz > 0 => {}
                 (Control::GpuRange, _) => return Err("GPU minimum is above maximum".into()),
-                (Control::CpuRange, Target::CpuRange { min_khz, max_khz })
-                    if min_khz <= max_khz && max_khz > 0 => {}
-                (Control::CpuRange, _) => return Err("CPU minimum is above maximum".into()),
                 (Control::GpuGovernor, Target::GpuGovernor(name)) if !name.is_empty() => {}
                 (Control::GpuGovernor, _) => return Err("empty GPU governor".into()),
-                (Control::CpuGovernor, Target::CpuGovernor(name)) if !name.is_empty() => {}
-                (Control::CpuGovernor, _) => return Err("empty CPU governor".into()),
+                (
+                    Control::CpuRange { .. },
+                    Target::CpuRange {
+                        min_khz, max_khz, ..
+                    },
+                ) if min_khz <= max_khz && max_khz > 0 => {}
+                (Control::CpuRange { .. }, _) => {
+                    return Err("CPU minimum is above maximum".into());
+                }
+                (Control::CpuGovernor { .. }, Target::CpuGovernor { name, .. })
+                    if !name.is_empty() => {}
+                (Control::CpuGovernor { .. }, _) => return Err("empty CPU governor".into()),
                 (Control::CpuOnline, Target::CpuOnline(cores))
                     if !cores.is_empty()
-                        && cores
-                            .iter()
-                            .all(|core| crate::dash::CPU_CORES.contains(core)) =>
+                        && cores.iter().all(|core| dash::CPU_CORES.contains(core)) =>
                 {
                     let mut unique = cores.clone();
                     unique.sort_unstable();
@@ -206,7 +250,7 @@ impl Profile {
                     if unique.len() != cores.len() {
                         return Err("cpu_online lists a core twice".into());
                     }
-                    if !crate::dash::keeps_every_policy_online(&unique) {
+                    if !dash::keeps_every_policy_online(&unique) {
                         return Err(
                             "cpu_online must keep one core of every policy online (cpu7, and cpu4..cpu6)"
                                 .into(),
@@ -320,13 +364,43 @@ mod tests {
     }
 
     #[test]
-    fn cpu_7_cluster_is_validated() {
-        let raw = r#"{"profiles":{"a":{"enabled":true,"cpu_7":{"governor":"performance","range":[1000000,3000000]}}}}"#;
+    fn every_cpu_cluster_is_validated() {
+        let raw = r#"{"profiles":{"a":{"enabled":true,"cpu":{"0":{"governor":"performance"},"7":{"governor":"powersave","range":[1000000,3000000]}}}}}"#;
         let config = Config::parse(raw).unwrap();
-        assert_eq!(config.profiles["a"].controls().len(), 2);
+        let controls = config.profiles["a"].controls();
+        assert_eq!(controls.len(), 3);
+        assert!(controls.contains(&(
+            Control::CpuGovernor(0),
+            Target::CpuGovernor {
+                policy: 0,
+                name: "performance".into()
+            }
+        )));
+        assert!(controls.contains(&(
+            Control::CpuRange(7),
+            Target::CpuRange {
+                policy: 7,
+                min_khz: 1000000,
+                max_khz: 3000000
+            }
+        )));
 
-        let bad = r#"{"profiles":{"a":{"enabled":true,"cpu_7":{"range":[3000000,1000000]}}}}"#;
+        let bad = r#"{"profiles":{"a":{"enabled":true,"cpu":{"7":{"range":[3000000,1000000]}}}}}"#;
         assert!(Config::parse(bad).unwrap_err().contains("above maximum"));
+
+        let unknown = r#"{"profiles":{"a":{"enabled":true,"cpu":{"3":{"governor":"x"}}}}}"#;
+        assert!(
+            Config::parse(unknown)
+                .unwrap_err()
+                .contains("not a Dash cluster")
+        );
+
+        let not_a_number = r#"{"profiles":{"a":{"enabled":true,"cpu":{"big":{"governor":"x"}}}}}"#;
+        assert!(
+            Config::parse(not_a_number)
+                .unwrap_err()
+                .contains("policy number")
+        );
     }
 
     #[test]
@@ -342,18 +416,18 @@ mod tests {
         let core_zero = r#"{"profiles":{"a":{"enabled":true,"cpu_online":[0, 4, 7]}}}"#;
         assert!(Config::parse(core_zero).is_err());
 
+        let duplicate = r#"{"profiles":{"a":{"enabled":true,"cpu_online":[1,1]}}}"#;
+        assert!(Config::parse(duplicate).unwrap_err().contains("twice"));
+
+        let empty_cores = r#"{"profiles":{"a":{"enabled":true,"cpu_online":[]}}}"#;
+        assert!(Config::parse(empty_cores).is_err());
+
         let no_policy7 = r#"{"profiles":{"a":{"enabled":true,"cpu_online":[1,4]}}}"#;
         assert!(
             Config::parse(no_policy7)
                 .unwrap_err()
                 .contains("every policy")
         );
-
-        let duplicate = r#"{"profiles":{"a":{"enabled":true,"cpu_online":[1,1]}}}"#;
-        assert!(Config::parse(duplicate).unwrap_err().contains("twice"));
-
-        let empty_cores = r#"{"profiles":{"a":{"enabled":true,"cpu_online":[]}}}"#;
-        assert!(Config::parse(empty_cores).is_err());
     }
 
     #[test]

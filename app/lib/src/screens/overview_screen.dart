@@ -27,7 +27,9 @@ class OverviewScreen extends StatelessWidget {
             ],
             SurfaceCard(
               title: 'Daemon',
-              subtitle: controller.connected ? 'Connected' : 'Waiting for daemon',
+              subtitle: controller.connected
+                  ? 'Connected'
+                  : 'Waiting for daemon',
               trailing: Row(
                 mainAxisSize: MainAxisSize.min,
                 children: [
@@ -109,7 +111,8 @@ class OverviewScreen extends StatelessWidget {
               child: Column(
                 children: [
                   for (final entry
-                      in (controller.cpu['clusters'] as Map<String, dynamic>? ?? {})
+                      in (controller.cpu['clusters'] as Map<String, dynamic>? ??
+                              {})
                           .entries)
                     Padding(
                       padding: const EdgeInsets.symmetric(vertical: 6),
@@ -118,7 +121,9 @@ class OverviewScreen extends StatelessWidget {
                           Text(
                             'policy${entry.key}',
                             style: const TextStyle(
-                                color: DashColors.text, fontWeight: FontWeight.w600),
+                              color: DashColors.text,
+                              fontWeight: FontWeight.w600,
+                            ),
                           ),
                           const Spacer(),
                           Text(
