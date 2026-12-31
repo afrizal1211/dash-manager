@@ -82,14 +82,17 @@ fn serve() -> Result<(), String> {
     // Re-apply what the previous daemon owned before serving anyone. A
     // reboot or a vendor reset drops the overrides while the daemon is down,
     // and the stored table is the only record of what should be back.
+    dash_manager_daemon::touch_resampler::start_background();
     for error in service::resume() {
         eprintln!("dashd: resume: {error}");
     }
+    resampler_watchdog();
     std::thread::spawn(|| {
         let mut screen_was_on = true;
         loop {
             std::thread::sleep(std::time::Duration::from_secs(2));
             service::maintain_bypass();
+            service::maintain_thermal_guard();
             // A display off/on cycle can reset GPU, CPU and memory limits.
             // Re-drive them once when the screen comes back, not every tick.
             let screen_on = screen_is_on();
@@ -112,6 +115,24 @@ fn serve() -> Result<(), String> {
         }
     }
     Ok(())
+}
+
+/// Keep the 1000 Hz output attached while it is the daemon's target.
+///
+/// The resampler worker re-attaches by itself when the input device goes
+/// away (for example the touch feature service restart). This watchdog only
+/// retries the target when the worker is not ready, and never writes the
+/// panel node.
+fn resampler_watchdog() {
+    std::thread::spawn(|| {
+        loop {
+            std::thread::sleep(std::time::Duration::from_secs(1));
+            let target = dash_manager_daemon::touch_resampler::target_hz();
+            if target != 0 && dash_manager_daemon::touch_resampler::ready_hz() != target {
+                let _ = dash_manager_daemon::touch_resampler::set_target_hz(target);
+            }
+        }
+    });
 }
 
 /// Whether the panel is lit.

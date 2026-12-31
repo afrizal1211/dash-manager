@@ -23,7 +23,9 @@ pub mod service;
 pub mod state;
 pub mod store;
 pub mod system_colors;
+pub mod thermal_guard;
 pub mod touch;
+pub mod touch_resampler;
 pub mod ufs;
 pub mod zram;
 

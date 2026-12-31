@@ -5,6 +5,10 @@ import 'package:flutter/material.dart';
 
 import '../ui.dart';
 
+/// The label for one touch rate. 1000 Hz is a resampled output mode: the
+/// panel itself stays at 240 Hz and the daemon interpolates to a 1 ms stream.
+String touchRateLabel(int hz) => hz == 1000 ? '1000 Hz Output' : '$hz Hz';
+
 class TouchScreen extends StatelessWidget {
   const TouchScreen({super.key});
 
@@ -14,9 +18,11 @@ class TouchScreen extends StatelessWidget {
       builder: (context, controller) {
         final detail = controller.touchDetail;
         final live = (detail['rate'] as num?)?.toInt();
+        final panel = (detail['panelRate'] as num?)?.toInt();
         final rates =
             (detail['rates'] as List?)?.map((value) => value as int).toList() ??
-            const [120, 240];
+            const [120, 240, 1000];
+        final resampled = detail['resampled'] == true;
         final boost = detail['boost'];
         return ListView(
           padding: const EdgeInsets.all(16),
@@ -27,7 +33,7 @@ class TouchScreen extends StatelessWidget {
             ],
             SurfaceCard(
               title: 'Report rate',
-              subtitle: 'The panel clamps above 240 Hz',
+              subtitle: 'Panel natively reports at 120 or 240 Hz',
               trailing: OwnedBadge(owned: controller.owns('touch')),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -37,7 +43,7 @@ class TouchScreen extends StatelessWidget {
                     children: [
                       for (final hz in rates)
                         ChoiceChip(
-                          label: Text('$hz Hz'),
+                          label: Text(touchRateLabel(hz)),
                           selected: live == hz,
                           disabledColor: DashColors.surfaceHigh,
                           onSelected: controller.busy
@@ -49,10 +55,18 @@ class TouchScreen extends StatelessWidget {
                   const SizedBox(height: 10),
                   Text(
                     live == null
-                        ? 'Live rate: unreadable'
-                        : 'Live rate: $live Hz',
+                        ? 'Live output: unreadable'
+                        : 'Live output: $live Hz',
                     style: Theme.of(context).textTheme.bodySmall,
                   ),
+                  if (resampled) ...[
+                    const SizedBox(height: 4),
+                    Text(
+                      'Precise 1 ms Android output · native source remains '
+                      '${panel ?? 240} Hz',
+                      style: Theme.of(context).textTheme.bodySmall,
+                    ),
+                  ],
                 ],
               ),
             ),
@@ -75,6 +89,10 @@ class TouchScreen extends StatelessWidget {
                   MetricTile(
                     label: 'Rate node',
                     value: detail['supported'] == true ? 'present' : 'missing',
+                  ),
+                  MetricTile(
+                    label: 'Resampler',
+                    value: resampled ? 'attached' : 'off',
                   ),
                 ],
               ),

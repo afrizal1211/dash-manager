@@ -60,6 +60,55 @@ class _PowerScreenState extends State<PowerScreen> {
                   const SizedBox(height: 8),
                   Text(
                     'Current cap: ${controller.fccUA == null ? '-' : '${controller.fccUA! ~/ 1_000_000} mA'}'
+                    ' · Level: ${capacity == null ? '-' : '$capacity%'}',
+                    style: Theme.of(context).textTheme.bodySmall,
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(height: 12),
+            SurfaceCard(
+              title: 'Charge limit',
+              subtitle: controller.chargeLimitSupported
+                  ? 'Stops charging at this level; Off clears the limit'
+                  : 'Not supported by this kernel',
+              trailing: OwnedBadge(
+                owned: controller.owned.contains('chargeLimit'),
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 8,
+                    children: [
+                      for (final (percent, label) in [
+                        (0, 'Off'),
+                        (60, '60%'),
+                        (70, '70%'),
+                        (80, '80%'),
+                        (90, '90%'),
+                        (100, '100%'),
+                      ])
+                        ChoiceChip(
+                          label: Text(label),
+                          selected: controller.chargeLimit == percent,
+                          disabledColor: DashColors.surfaceHigh,
+                          onSelected:
+                              controller.busy ||
+                                  !controller.chargeLimitSupported
+                              ? null
+                              : (_) => controller.setChargeLimit(percent),
+                        ),
+                    ],
+                  ),
+                  const SizedBox(height: 8),
+                  Text(
+                    'Live limit: ${controller.chargeLimit == null
+                        ? '-'
+                        : controller.chargeLimit == 0
+                        ? 'Off'
+                        : '${controller.chargeLimit}%'}'
                     ' · Battery: ${capacity == null ? '-' : '$capacity%'}',
                     style: Theme.of(context).textTheme.bodySmall,
                   ),

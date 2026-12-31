@@ -39,6 +39,8 @@ pub enum Control {
     Zram,
     MemoryDvfs,
     Refresh,
+    Fpsgo,
+    ChargeLimit,
 }
 
 impl Control {
@@ -68,6 +70,48 @@ impl Control {
             Self::Zram => "zram".into(),
             Self::MemoryDvfs => "memoryDvfs".into(),
             Self::Refresh => "refresh".into(),
+            Self::Fpsgo => "fpsgo".into(),
+            Self::ChargeLimit => "chargeLimit".into(),
+        }
+    }
+
+    /// The control with this wire name, if any.
+    pub fn from_name(name: &str) -> Option<Self> {
+        match name {
+            "gpu" => Some(Self::Gpu),
+            "gpuRange" => Some(Self::GpuRange),
+            "gpuGovernor" => Some(Self::GpuGovernor),
+            "cpuOnline" => Some(Self::CpuOnline),
+            "ufsScheduler" => Some(Self::UfsScheduler),
+            "brightness" => Some(Self::Brightness),
+            "swappiness" => Some(Self::Swappiness),
+            "charging" => Some(Self::Charging),
+            "bypass" => Some(Self::Bypass),
+            "touch" => Some(Self::Touch),
+            "displayColor" => Some(Self::DisplayColor),
+            "displayTemp" => Some(Self::DisplayTemp),
+            "sunlight" => Some(Self::DisplaySunlight),
+            "silky" => Some(Self::DisplaySilky),
+            "video" => Some(Self::DisplayVideo),
+            "dolby" => Some(Self::DisplayDolby),
+            "displayExpert" => Some(Self::DisplayExpert),
+            "resolution" => Some(Self::Resolution),
+            "zram" => Some(Self::Zram),
+            "memoryDvfs" => Some(Self::MemoryDvfs),
+            "refresh" => Some(Self::Refresh),
+            "fpsgo" => Some(Self::Fpsgo),
+            "chargeLimit" => Some(Self::ChargeLimit),
+            other => {
+                if let Some(policy) = other.strip_prefix("cpuRange") {
+                    return policy
+                        .parse::<i32>()
+                        .ok()
+                        .filter(|policy| is_cpu_policy(*policy))
+                        .map(Self::CpuRange);
+                }
+                let policy = other.strip_prefix("cpuGovernor")?.parse::<i32>().ok()?;
+                is_cpu_policy(policy).then_some(Self::CpuGovernor(policy))
+            }
         }
     }
 }
@@ -124,6 +168,8 @@ pub enum Target {
         max_hz: u64,
     },
     Refresh(i32),
+    Fpsgo(bool),
+    ChargeLimit(i32),
 }
 
 impl Target {
@@ -164,6 +210,8 @@ impl Target {
             Self::Zram { mb, algorithm } => json!({"sizeMB": mb, "algorithm": algorithm}),
             Self::MemoryDvfs { min_hz, max_hz } => json!({"minHz": min_hz, "maxHz": max_hz}),
             Self::Refresh(hz) => json!({"hz": hz}),
+            Self::Fpsgo(enabled) => json!({"enabled": enabled}),
+            Self::ChargeLimit(percent) => json!({"limit": percent}),
         }
     }
 }
@@ -178,7 +226,7 @@ fn default_enabled() -> bool {
 }
 
 /// What the app stores for one package.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Profile {
     #[serde(default = "default_enabled")]
@@ -209,7 +257,8 @@ pub struct Profile {
     /// Pause charging above a battery level.
     #[serde(default)]
     pub bypass: Option<BypassSetting>,
-    /// Touch report rate in hertz, 120 or 240.
+    /// Touch report rate in hertz: 120, 240, or 1000 (1 ms interpolated
+    /// output while the panel stays at 240 Hz).
     #[serde(default)]
     pub touch: Option<i32>,
     /// Colour mode: -1 ROM, 0 Original PRO, 1 vivid, 2 saturated.
@@ -239,6 +288,12 @@ pub struct Profile {
     /// Panel refresh rate in hertz.
     #[serde(default)]
     pub refresh: Option<i32>,
+    /// MediaTek FPSGO frame scheduler switch.
+    #[serde(default)]
+    pub fpsgo: Option<bool>,
+    /// Stop charging at this battery level; 0 clears the limit.
+    #[serde(default)]
+    pub charge_limit: Option<i32>,
 }
 
 /// Expert calibration inside a profile.
@@ -416,6 +471,12 @@ impl Profile {
         if let Some(hz) = self.refresh {
             controls.push((Control::Refresh, Target::Refresh(hz)));
         }
+        if let Some(enabled) = self.fpsgo {
+            controls.push((Control::Fpsgo, Target::Fpsgo(enabled)));
+        }
+        if let Some(percent) = self.charge_limit {
+            controls.push((Control::ChargeLimit, Target::ChargeLimit(percent)));
+        }
         controls
     }
 
@@ -574,6 +635,10 @@ impl Profile {
                 }
                 (Control::Refresh, Target::Refresh(hz)) if (10..=240).contains(&hz) => {}
                 (Control::Refresh, _) => return Err("refresh rate is outside 10..=240".into()),
+                (Control::Fpsgo, Target::Fpsgo(_)) => {}
+                (Control::ChargeLimit, Target::ChargeLimit(percent)) => {
+                    crate::charging::validate_charge_limit(percent)?;
+                }
                 _ => return Err("unsupported control".into()),
             }
         }
@@ -581,12 +646,15 @@ impl Profile {
     }
 }
 
-/// A stored profile per package.
+/// A stored profile per package, plus reusable presets.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Config {
     #[serde(default)]
     pub profiles: BTreeMap<String, Profile>,
+    /// Named global presets, applied with `ACTION preset.apply <name>`.
+    #[serde(default)]
+    pub presets: BTreeMap<String, Profile>,
 }
 
 impl Config {
@@ -599,6 +667,11 @@ impl Config {
             profile
                 .validate()
                 .map_err(|error| format!("{package}: {error}"))?;
+        }
+        for (name, profile) in &config.presets {
+            profile
+                .validate()
+                .map_err(|error| format!("preset {name}: {error}"))?;
         }
         Ok(config)
     }
@@ -751,6 +824,10 @@ mod tests {
 
         let bad_rate = r#"{"profiles":{"a":{"enabled":true,"touch":480}}}"#;
         assert!(Config::parse(bad_rate).unwrap_err().contains("touch rate"));
+        // 1000 Hz is the resampled output mode and is a valid profile rate.
+        let resampled =
+            Config::parse(r#"{"profiles":{"a":{"enabled":true,"touch":1000}}}"#).unwrap();
+        assert_eq!(resampled.profiles["a"].touch, Some(1000));
 
         let bad_expert = r#"{"profiles":{"a":{"enabled":true,"display_expert":{"gamut":1,"channels":[255,255,255,0,60,0,50,262]}}}}"#;
         assert!(Config::parse(bad_expert).is_err());
@@ -772,5 +849,62 @@ mod tests {
         let config =
             Config::parse(r#"{"profiles":{"com.game":{"enabled":true,"gpu":2}}}"#).unwrap();
         assert_eq!(Config::parse(&config.json()).unwrap(), config);
+    }
+
+    #[test]
+    fn fpsgo_is_a_profile_control_and_names_map_both_ways() {
+        let config =
+            Config::parse(r#"{"profiles":{"a":{"enabled":true,"fpsgo":false,"charge_limit":80}}}"#)
+                .unwrap();
+        let profile = &config.profiles["a"];
+        assert_eq!(profile.fpsgo, Some(false));
+        assert_eq!(profile.charge_limit, Some(80));
+        assert_eq!(
+            profile.controls(),
+            vec![
+                (Control::Fpsgo, Target::Fpsgo(false)),
+                (Control::ChargeLimit, Target::ChargeLimit(80))
+            ]
+        );
+        for bad in [-1, 49, 101] {
+            let raw = format!(r#"{{"profiles":{{"a":{{"enabled":true,"charge_limit":{bad}}}}}}}"#);
+            assert!(Config::parse(&raw).is_err(), "{bad}");
+        }
+        for name in [
+            "gpu",
+            "gpuRange",
+            "gpuGovernor",
+            "cpuRange0",
+            "cpuRange4",
+            "cpuRange7",
+            "cpuGovernor0",
+            "cpuGovernor4",
+            "cpuGovernor7",
+            "cpuOnline",
+            "ufsScheduler",
+            "brightness",
+            "swappiness",
+            "charging",
+            "bypass",
+            "touch",
+            "displayColor",
+            "displayTemp",
+            "sunlight",
+            "silky",
+            "video",
+            "dolby",
+            "displayExpert",
+            "resolution",
+            "zram",
+            "memoryDvfs",
+            "refresh",
+            "fpsgo",
+            "chargeLimit",
+        ] {
+            let control = Control::from_name(name).unwrap_or_else(|| panic!("{name}"));
+            assert_eq!(control.name(), name);
+        }
+        assert_eq!(Control::from_name("cpuRange3"), None);
+        assert_eq!(Control::from_name("nope"), None);
     }
 }

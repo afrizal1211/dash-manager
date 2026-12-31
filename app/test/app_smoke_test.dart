@@ -4,6 +4,8 @@ import 'package:dash_manager/main.dart';
 import 'package:dash_manager/src/android_daemon_transport.dart';
 import 'package:dash_manager/src/controller.dart';
 import 'package:dash_manager/src/daemon_client.dart';
+import 'package:dash_manager/src/screens/diagnostics_screen.dart';
+import 'package:dash_manager/src/screens/power_screen.dart';
 import 'package:dash_manager/src/screens/system_screen.dart';
 import 'package:dash_manager/src/ui.dart';
 import 'package:flutter/material.dart';
@@ -83,6 +85,8 @@ Map<String, dynamic> _charging() => {
   'voltageUV': 4429000,
   'status': 'Charging',
   'temperatureC': 32.5,
+  'chargeLimitSupported': true,
+  'chargeLimit': 0,
 };
 
 Map<String, dynamic> _gpuDetail() => {
@@ -96,8 +100,32 @@ Map<String, dynamic> _touch() => {
   'supported': true,
   'halAvailable': true,
   'rate': 120,
+  'panelRate': 120,
   'boost': true,
-  'rates': [120, 240],
+  'rates': [120, 240, 1000],
+  'resampled': false,
+  'resamplerReady': 0,
+  'resamplerError': 0,
+  'attachment': 0,
+  'physicalFrames': 0,
+  'injectedFrames': 0,
+};
+
+Map<String, dynamic> _selftest() => {
+  'device': 'dash',
+  'gpuLadderSteps': 6,
+  'cpuPolicies': 3,
+  'backlightMaxRaw': 4094,
+  'checks': [
+    {'name': 'daemon', 'state': 'ok', 'detail': 'version 1, pid 42'},
+    {
+      'name': 'charging',
+      'state': 'ok',
+      'detail': '/sys/class/.../constant_charge_current',
+    },
+    {'name': 'charge-limit', 'state': 'ok', 'detail': 'limit 0'},
+  ],
+  'summary': {'ok': 3, 'drift': 0, 'unsupported': 0, 'idle': 0, 'other': 0},
 };
 
 Map<String, dynamic> _displayStudio() => {
@@ -169,6 +197,14 @@ Map<String, dynamic> _zram() => {
   'compactionSupported': true,
 };
 
+Map<String, dynamic> _thermal() => {
+  'supported': true,
+  'guardC': 0,
+  'limited': false,
+  'hottestC': 42,
+  'limits': 'cpu0 -1\ncpu4 -1\ncpu7 -1',
+};
+
 void mockDaemon({
   Map<String, dynamic> settings = const {},
   Map<String, dynamic> profiles = const {},
@@ -183,12 +219,16 @@ void mockDaemon({
     'GET ufs': 'OK ${jsonEncode(_ufs())}',
     'GET gpu': 'OK ${jsonEncode(_gpuDetail())}',
     'GET charging': 'OK ${jsonEncode(_charging())}',
+    'SET charge.limit 80': 'OK {"limit":80}',
+    'SET charge.limit 0': 'OK {"limit":0}',
     'GET touch': 'OK ${jsonEncode(_touch())}',
     'GET display.studio': 'OK ${jsonEncode(_displayStudio())}',
     'GET resolution': 'OK ${jsonEncode(_resolution())}',
     'GET zram': 'OK ${jsonEncode(_zram())}',
     'GET system.colors': 'OK ${jsonEncode(_systemColors())}',
+    'GET thermal': 'OK ${jsonEncode(_thermal())}',
     'GET diagnostics': 'OK ${jsonEncode(_diagnostics())}',
+    'GET daemon': 'OK {"device":"dash","version":"1"}',
     'ACTION diagnostics.clear': 'OK {"cleared": true}',
   };
   TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
@@ -197,7 +237,9 @@ void mockDaemon({
         if (sent case final List<String> log) {
           log.add(line);
         }
-        return override?.call(line) ?? defaults[line] ?? 'ERR unexpected $line';
+        final custom = override?.call(line);
+        if (custom != null && custom.isNotEmpty) return custom;
+        return defaults[line] ?? 'ERR unexpected $line';
       });
 }
 
@@ -227,6 +269,41 @@ void main() {
     expect(find.text('com.game'), findsOneWidget);
     expect(find.textContaining('200'), findsWidgets);
     expect(find.text('lz4'), findsOneWidget);
+    controller.dispose();
+  });
+
+  testWidgets('one owned control can be released from the overview', (
+    tester,
+  ) async {
+    final sent = <String>[];
+    mockDaemon(
+      sent: sent,
+      settings: {
+        'owned': ['fpsgo', 'swappiness'],
+        'entries': [
+          {
+            'control': 'fpsgo',
+            'owner': 'global',
+            'original': '1',
+            'applied': {'enabled': true},
+          },
+          {
+            'control': 'swappiness',
+            'owner': 'app',
+            'original': '100',
+            'applied': {'value': 60},
+          },
+        ],
+      },
+    );
+    final controller = makeController();
+    await pumpApp(tester, controller);
+
+    expect(find.text('fpsgo (global)'), findsOneWidget);
+    expect(find.text('swappiness (app)'), findsOneWidget);
+    await tester.tap(find.byTooltip('Release fpsgo'));
+    await tester.pumpAndSettle();
+    expect(sent, contains('ACTION release fpsgo'));
     controller.dispose();
   });
 
@@ -277,6 +354,71 @@ void main() {
     expect(payload['package'], 'com.game');
     expect((payload['profile'] as Map<String, dynamic>)['gpu'], 2);
     expect((payload['profile'] as Map<String, dynamic>)['swappiness'], 60);
+    controller.dispose();
+  });
+
+  testWidgets('a preset is listed, applied and deleted from the Per-App tab', (
+    tester,
+  ) async {
+    final sent = <String>[];
+    mockDaemon(
+      sent: sent,
+      override: (line) => line == 'GET app.profiles'
+          ? 'OK ${jsonEncode({
+              'profiles': {},
+              'presets': {
+                'gaming': {'enabled': true, 'gpu': 2, 'fpsgo': false},
+              },
+            })}'
+          : '',
+    );
+    final controller = makeController();
+    await pumpApp(tester, controller);
+
+    await tester.tap(find.text('Per-App'));
+    await tester.pumpAndSettle();
+    expect(find.text('Global presets (1)'), findsOneWidget);
+    expect(find.textContaining('FPSGO off'), findsOneWidget);
+
+    await tester.tap(find.widgetWithText(TextButton, 'Apply'));
+    await tester.pumpAndSettle();
+    expect(sent, contains('ACTION preset.apply gaming'));
+
+    await tester.tap(find.text('Release preset controls'));
+    await tester.pumpAndSettle();
+    expect(sent, contains('ACTION preset.release'));
+
+    await tester.tap(find.byTooltip('Remove preset'));
+    await tester.pumpAndSettle();
+    expect(sent, contains('ACTION preset.delete gaming'));
+    controller.dispose();
+  });
+
+  testWidgets('the per-app editor saves its contents as a preset', (
+    tester,
+  ) async {
+    final sent = <String>[];
+    mockDaemon(sent: sent);
+    final controller = makeController();
+    await pumpApp(tester, controller);
+
+    await tester.tap(find.text('Per-App'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Add'));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextField).first, 'com.game');
+    await tester.tap(find.text('Save as preset'));
+    await tester.pumpAndSettle();
+    await tester.enterText(
+      find.descendant(
+        of: find.byType(AlertDialog).last,
+        matching: find.byType(TextField),
+      ),
+      'gaming',
+    );
+    await tester.tap(find.widgetWithText(FilledButton, 'Save'));
+    await tester.pumpAndSettle();
+    expect(sent, contains('ACTION preset.save gaming {"enabled":true}'));
     controller.dispose();
   });
 
@@ -457,7 +599,15 @@ void main() {
     await tester.pumpAndSettle();
     expect(sent, contains('SET charging.profile 65'));
 
-    await tester.tap(find.text('Pause above threshold'));
+    final bypass = find.text('Pause above threshold');
+    await tester.scrollUntilVisible(
+      bypass,
+      200,
+      scrollable: find.byType(Scrollable).first,
+    );
+    await tester.ensureVisible(bypass);
+    await tester.pumpAndSettle();
+    await tester.tap(bypass);
     await tester.pumpAndSettle();
     expect(sent, contains('SET bypass 1 80'));
     final flow = find.text('Battery flow');
@@ -592,6 +742,57 @@ void main() {
     });
   });
 
+  test('a profile carries the fpsgo switch', () {
+    final on = AppProfileData.fromJson({'enabled': true, 'fpsgo': true});
+    expect(on.fpsgo, isTrue);
+    expect(on.isEmpty, isFalse);
+    final off = AppProfileData.fromJson({'enabled': true, 'fpsgo': false});
+    expect(off.toJson(), {'enabled': true, 'fpsgo': false});
+    expect(AppProfileData.fromJson(off.toJson()).fpsgo, isFalse);
+  });
+
+  testWidgets('the per-app editor saves the fpsgo switch', (tester) async {
+    final sent = <String>[];
+    mockDaemon(sent: sent);
+    final controller = makeController();
+    await pumpApp(tester, controller);
+
+    await tester.tap(find.text('Per-App'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Add'));
+    await tester.pumpAndSettle();
+
+    await tester.enterText(find.byType(TextField).first, 'com.game');
+    final fpsgo = find.text('FPSGO');
+    await tester.scrollUntilVisible(
+      fpsgo,
+      200,
+      scrollable: find.byType(Scrollable).last,
+    );
+    await tester.pumpAndSettle();
+    final fpsgoSwitch = find.descendant(
+      of: find.ancestor(of: fpsgo, matching: find.byType(SwitchListTile)),
+      matching: find.byType(Switch),
+    );
+    await tester.ensureVisible(fpsgoSwitch);
+    await tester.pumpAndSettle();
+    await tester.tap(fpsgoSwitch);
+    await tester.pumpAndSettle();
+    await tester.tap(find.widgetWithText(ChoiceChip, 'Off'));
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('Save & apply'));
+    await tester.pumpAndSettle();
+
+    final writes = sent.where((line) => line.startsWith('SET app.profile '));
+    expect(writes, hasLength(1));
+    final payload =
+        jsonDecode(writes.first.substring('SET app.profile '.length))
+            as Map<String, dynamic>;
+    expect((payload['profile'] as Map<String, dynamic>)['fpsgo'], isFalse);
+    controller.dispose();
+  });
+
   testWidgets('the core switch keeps at least one core online', (tester) async {
     expect(toggleCore([1, 2, 3], 2), [1, 3]);
     expect(toggleCore([1, 3], 2), [1, 2, 3]);
@@ -620,6 +821,8 @@ void main() {
         200,
         scrollable: find.byType(Scrollable).first,
       );
+      await tester.ensureVisible(tile);
+      await tester.pumpAndSettle();
       await tester.tap(tile);
       await tester.pumpAndSettle();
     }
@@ -628,6 +831,9 @@ void main() {
     await tester.tap(find.widgetWithText(ChoiceChip, '240 Hz'));
     await tester.pumpAndSettle();
     expect(sent, contains('SET touch.profile 240'));
+    await tester.tap(find.widgetWithText(ChoiceChip, '1000 Hz Output'));
+    await tester.pumpAndSettle();
+    expect(sent, contains('SET touch.profile 1000'));
     await tester.pageBack();
     await tester.pumpAndSettle();
 
@@ -697,6 +903,18 @@ void main() {
     await tester.pumpAndSettle();
     expect(sent, contains('SET gpu.governor simple_ondemand'));
 
+    final thermal = find.widgetWithText(ChoiceChip, '50 °C');
+    await tester.scrollUntilVisible(
+      thermal,
+      200,
+      scrollable: find.byType(Scrollable).first,
+    );
+    await tester.ensureVisible(thermal);
+    await tester.pumpAndSettle();
+    await tester.tap(thermal);
+    await tester.pumpAndSettle();
+    expect(sent, contains('SET thermal.guard 50'));
+
     await tester.tap(find.text('System'));
     await tester.pumpAndSettle();
     expect(find.text('Kernel swappiness'), findsOneWidget);
@@ -706,6 +924,208 @@ void main() {
       scrollable: find.byType(Scrollable).last,
     );
     expect(find.text('ZRAM'), findsOneWidget);
+    controller.dispose();
+  });
+
+  testWidgets('the Power tab sets and clears the charge limit', (tester) async {
+    final sent = <String>[];
+    mockDaemon(sent: sent);
+    final controller = makeController();
+    await pumpApp(tester, controller);
+
+    await tester.tap(find.text('Power'));
+    await tester.pumpAndSettle();
+    expect(find.text('Charge limit'), findsOneWidget);
+    final chip = find.widgetWithText(ChoiceChip, '80%').first;
+    final powerList = find
+        .descendant(
+          of: find.byType(PowerScreen),
+          matching: find.byType(Scrollable),
+        )
+        .first;
+    await tester.scrollUntilVisible(chip, 200, scrollable: powerList);
+    await tester.ensureVisible(chip);
+    await tester.pumpAndSettle();
+    await tester.tap(chip);
+    await tester.pumpAndSettle();
+    expect(sent, contains('SET charge.limit 80'));
+
+    final off = find.widgetWithText(ChoiceChip, 'Off').first;
+    await tester.scrollUntilVisible(off, 200, scrollable: powerList);
+    await tester.ensureVisible(off);
+    await tester.pumpAndSettle();
+    await tester.tap(off);
+    await tester.pumpAndSettle();
+    expect(sent, contains('SET charge.limit 0'));
+    controller.dispose();
+  });
+
+  testWidgets('a profile carries the charge limit', (tester) async {
+    final sent = <String>[];
+    mockDaemon(sent: sent);
+    final controller = makeController();
+    await pumpApp(tester, controller);
+
+    await tester.tap(find.text('Per-App'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Add'));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextField).first, 'com.game');
+    final label = find.text('Charge limit');
+    await tester.scrollUntilVisible(
+      label,
+      200,
+      scrollable: find.byType(Scrollable).last,
+    );
+    await tester.pumpAndSettle();
+    final switchTile = find.descendant(
+      of: find.ancestor(of: label, matching: find.byType(SwitchListTile)),
+      matching: find.byType(Switch),
+    );
+    await tester.ensureVisible(switchTile);
+    await tester.pumpAndSettle();
+    await tester.tap(switchTile);
+    await tester.pumpAndSettle();
+    final chip = find.widgetWithText(ChoiceChip, '70%');
+    await tester.scrollUntilVisible(
+      chip,
+      200,
+      scrollable: find.byType(Scrollable).last,
+    );
+    await tester.ensureVisible(chip);
+    await tester.pumpAndSettle();
+    await tester.tap(chip);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Save & apply'));
+    await tester.pumpAndSettle();
+
+    final write = sent.firstWhere(
+      (line) => line.startsWith('SET app.profile '),
+    );
+    final payload =
+        jsonDecode(write.substring('SET app.profile '.length))
+            as Map<String, dynamic>;
+    expect((payload['profile'] as Map<String, dynamic>)['charge_limit'], 70);
+    controller.dispose();
+  });
+
+  testWidgets(
+    'the Diagnostics screen runs the self-test and shows resampler metrics',
+    (tester) async {
+      final sent = <String>[];
+      mockDaemon(
+        sent: sent,
+        override: (line) =>
+            line == 'ACTION selftest' ? 'OK ${jsonEncode(_selftest())}' : '',
+      );
+      final controller = makeController();
+      await pumpApp(tester, controller);
+
+      final tile = find.widgetWithText(ListTile, 'Diagnostics');
+      await tester.scrollUntilVisible(
+        tile,
+        200,
+        scrollable: find.byType(Scrollable).first,
+      );
+      await tester.ensureVisible(tile);
+      await tester.pumpAndSettle();
+      await tester.tap(tile);
+      await tester.pumpAndSettle();
+
+      // The list builds lazily, so the lower cards are reached by scrolling.
+      final inner = find
+          .descendant(
+            of: find.byType(DiagnosticsScreen),
+            matching: find.byType(Scrollable),
+          )
+          .first;
+      final run = find.byTooltip('Run self-test');
+      await tester.scrollUntilVisible(run, 200, scrollable: inner);
+      await tester.ensureVisible(run);
+      await tester.pumpAndSettle();
+      await tester.tap(run);
+      await tester.pumpAndSettle();
+      expect(sent, contains('ACTION selftest'));
+      expect(find.textContaining('ok: 3'), findsOneWidget);
+
+      final metrics = find.text('Touch output');
+      await tester.scrollUntilVisible(metrics, 200, scrollable: inner);
+      expect(find.text('Physical frames'), findsOneWidget);
+      expect(find.text('Injected frames'), findsOneWidget);
+
+      final copy = find.byTooltip('Copy diagnostics report');
+      await tester.scrollUntilVisible(copy, 200, scrollable: inner);
+      await tester.ensureVisible(copy);
+      await tester.pumpAndSettle();
+      await tester.tap(copy);
+      await tester.pumpAndSettle();
+      expect(controller.diagnosticsDetail['selftest'], isNotNull);
+      expect(controller.diagnosticsReport, contains('charge-limit: ok'));
+      expect(controller.diagnosticsReport, contains('thermal zones (1):'));
+      expect(controller.diagnosticsReport, contains('daemon: ok'));
+      controller.dispose();
+    },
+  );
+
+  testWidgets('the Daemon screen shows version and runs the self-test', (
+    tester,
+  ) async {
+    final sent = <String>[];
+    mockDaemon(
+      sent: sent,
+      override: (line) =>
+          line == 'ACTION selftest' ? 'OK ${jsonEncode(_selftest())}' : '',
+    );
+    final controller = makeController();
+    await pumpApp(tester, controller);
+
+    expect(find.text('Daemon version'), findsOneWidget);
+    expect(find.text('1'), findsWidgets);
+
+    final tile = find.widgetWithText(ListTile, 'Daemon');
+    await tester.scrollUntilVisible(
+      tile,
+      200,
+      scrollable: find.byType(Scrollable).first,
+    );
+    await tester.ensureVisible(tile);
+    await tester.pumpAndSettle();
+    await tester.tap(tile);
+    await tester.pumpAndSettle();
+
+    expect(find.text('Protocol version'), findsOneWidget);
+    expect(find.text('@dash-manager-dashd'), findsOneWidget);
+    await tester.tap(find.text('Run self-test'));
+    await tester.pumpAndSettle();
+    expect(sent, contains('ACTION selftest'));
+    expect(find.text('daemon'), findsOneWidget);
+    controller.dispose();
+  });
+
+  testWidgets('the touch screen reports a 1000 Hz output session', (
+    tester,
+  ) async {
+    mockDaemon(
+      override: (line) => line == 'GET touch'
+          ? 'OK ${jsonEncode({..._touch(), 'rate': 1000, 'panelRate': 240, 'resampled': true, 'resamplerReady': 1000, 'physicalFrames': 240, 'injectedFrames': 1000})}'
+          : '',
+    );
+    final controller = makeController();
+    await pumpApp(tester, controller);
+
+    final tile = find.widgetWithText(ListTile, 'Touch');
+    await tester.scrollUntilVisible(
+      tile,
+      200,
+      scrollable: find.byType(Scrollable).first,
+    );
+    await tester.ensureVisible(tile);
+    await tester.pumpAndSettle();
+    await tester.tap(tile);
+    await tester.pumpAndSettle();
+
+    expect(find.text('1000 Hz Output'), findsWidgets);
+    expect(find.textContaining('Precise 1 ms Android output'), findsOneWidget);
     controller.dispose();
   });
 }

@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 
 import '../controller.dart';
 import '../ui.dart';
+import 'zram_screen.dart';
 
 class SystemScreen extends StatelessWidget {
   const SystemScreen({super.key});
@@ -98,6 +99,21 @@ class SystemScreen extends StatelessWidget {
             SurfaceCard(
               title: 'ZRAM',
               subtitle: 'Read-only device facts',
+              trailing: IconButton(
+                tooltip: 'Open ZRAM controls',
+                onPressed: () => Navigator.of(context).push(
+                  MaterialPageRoute<void>(
+                    builder: (_) => DashScope(
+                      controller: controller,
+                      child: Scaffold(
+                        appBar: AppBar(title: const Text('ZRAM')),
+                        body: const ZramScreen(),
+                      ),
+                    ),
+                  ),
+                ),
+                icon: const Icon(Icons.tune),
+              ),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [

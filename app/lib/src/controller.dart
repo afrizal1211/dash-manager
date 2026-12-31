@@ -139,6 +139,8 @@ class AppProfileData {
     this.zram,
     this.memoryDvfs,
     this.refresh,
+    this.fpsgo,
+    this.chargeLimit,
   });
 
   final bool enabled;
@@ -170,6 +172,12 @@ class AppProfileData {
 
   /// Panel refresh rate in hertz.
   final int? refresh;
+
+  /// MediaTek FPSGO frame scheduler switch.
+  final bool? fpsgo;
+
+  /// Stop charging at this battery level; 0 clears the limit.
+  final int? chargeLimit;
 
   factory AppProfileData.fromJson(Map<String, dynamic> json) {
     return AppProfileData(
@@ -217,6 +225,8 @@ class AppProfileData {
           ?.map((value) => (value as num).toInt())
           .toList(),
       refresh: (json['refresh'] as num?)?.toInt(),
+      fpsgo: json['fpsgo'] as bool?,
+      chargeLimit: (json['charge_limit'] as num?)?.toInt(),
     );
   }
 
@@ -248,6 +258,8 @@ class AppProfileData {
     if (zram != null) map['zram'] = zram!.toJson();
     if (memoryDvfs != null) map['memory_dvfs'] = memoryDvfs;
     if (refresh != null) map['refresh'] = refresh;
+    if (fpsgo != null) map['fpsgo'] = fpsgo;
+    if (chargeLimit != null) map['charge_limit'] = chargeLimit;
     return map;
   }
 
@@ -273,7 +285,9 @@ class AppProfileData {
       resolution == null &&
       zram == null &&
       memoryDvfs == null &&
-      refresh == null;
+      refresh == null &&
+      fpsgo == null &&
+      chargeLimit == null;
 }
 
 /// The cpufreq policy groups that lose their directory when every member is
@@ -309,6 +323,7 @@ class DashController extends ChangeNotifier {
   Map<String, dynamic> cpu = const {};
   Map<String, dynamic> memory = const {};
   Map<String, dynamic> profiles = const {};
+  Map<String, dynamic> presets = const {};
   String? foregroundPackage;
   String? error;
   bool busy = false;
@@ -387,6 +402,68 @@ class DashController extends ChangeNotifier {
 
   bool get bypassSupported => chargingDetail['bypassSupported'] == true;
 
+  /// Charge limit in percent, 0 when off, null when the kernel has no node.
+  int? get chargeLimit => (chargingDetail['chargeLimit'] as num?)?.toInt();
+
+  bool get chargeLimitSupported =>
+      chargingDetail['chargeLimitSupported'] == true;
+
+  /// Self-test result of the last run, null before the first run.
+  Map<String, dynamic>? get selfTest =>
+      diagnosticsDetail['selftest'] as Map<String, dynamic>?;
+
+  /// The renderable text of the last diagnostics report, for sharing or
+  /// copying off-device.
+  String get diagnosticsReport {
+    final detail = diagnosticsDetail;
+    final buffer = StringBuffer()
+      ..writeln('Dash Manager diagnostics')
+      ..writeln('kernel: ${detail['kernel'] ?? '-'}')
+      ..writeln(
+        'hottest: ${detail['hottestC'] ?? '-'} C (${detail['hottestName'] ?? '-'})',
+      )
+      ..writeln(
+        'memory: ${detail['memAvailableKB'] ?? '-'} / ${detail['memTotalKB'] ?? '-'} KiB available',
+      )
+      ..writeln(
+        'battery: ${detail['batteryCapacity'] ?? '-'}% fcc ${detail['fccUA'] ?? '-'} uA',
+      )
+      ..writeln('swappiness: ${detail['swappiness'] ?? '-'}')
+      ..writeln('touchRate: ${detail['touchRate'] ?? '-'} Hz')
+      ..writeln('zramMB: ${detail['zramMB'] ?? '-'}');
+    final touch = touchDetail;
+    buffer.writeln(
+      'touch: rate=${touch['rate']} panelRate=${touch['panelRate']} '
+      'resampled=${touch['resampled']} resamplerReady=${touch['resamplerReady']} '
+      'resamplerError=${touch['resamplerError']} '
+      'physicalFrames=${touch['physicalFrames']} '
+      'injectedFrames=${touch['injectedFrames']}',
+    );
+    final selftest = selfTest;
+    if (selftest != null) {
+      buffer.writeln('selftest summary: ${selftest['summary']}');
+      for (final check in (selftest['checks'] as List?) ?? const []) {
+        final map = check as Map<String, dynamic>;
+        buffer.writeln('  ${map['name']}: ${map['state']} - ${map['detail']}');
+      }
+    }
+    final zones = (detail['thermalZones'] as List?) ?? const [];
+    buffer.writeln('thermal zones (${zones.length}):');
+    for (final zone in zones) {
+      final map = zone as Map<String, dynamic>;
+      buffer.writeln('  ${map['type']}: ${map['celsius']} C');
+    }
+    final log = (detail['log'] as List?) ?? const [];
+    buffer.writeln('log (${log.length}):');
+    for (final entry in log) {
+      final map = entry as Map<String, dynamic>;
+      buffer.writeln(
+        '  [${map['level']}] ${map['area']}·${map['code']}: ${map['message']}',
+      );
+    }
+    return buffer.toString();
+  }
+
   bool get touchSupported => touchDetail['supported'] == true;
 
   bool get displayStudioSupported => displayStudio['supported'] == true;
@@ -405,6 +482,12 @@ class DashController extends ChangeNotifier {
 
   /// Whether the daemon currently owns a named control.
   bool owns(String control) => owned.contains(control);
+
+  /// Every owned control with its owner and the vendor value it replaced.
+  List<Map<String, dynamic>> get ownedEntries =>
+      ((settings['entries'] as List?) ?? const [])
+          .whereType<Map<String, dynamic>>()
+          .toList();
 
   /// The applied target of a named control, if any.
   Map<String, dynamic> applied(String control) {
@@ -445,6 +528,8 @@ class DashController extends ChangeNotifier {
   Map<String, dynamic> displayStudio = const {};
   Map<String, dynamic> resolutionDetail = const {};
   Map<String, dynamic> zramDetail = const {};
+  Map<String, dynamic> thermalDetail = const {};
+  Map<String, dynamic> daemonInfo = const {};
 
   /// The Material You palette as the daemon sees it.
   Map<String, dynamic> systemColors = const {};
@@ -472,6 +557,8 @@ class DashController extends ChangeNotifier {
       client.request('GET', 'resolution'),
       client.request('GET', 'zram'),
       client.request('GET', 'system.colors'),
+      client.request('GET', 'thermal'),
+      client.request('GET', 'daemon'),
     ]);
     for (final result in results) {
       if (result case DaemonError(:final message)) {
@@ -489,6 +576,7 @@ class DashController extends ChangeNotifier {
     final stored =
         (results[3] as DaemonOk).value as Map<String, dynamic>? ?? const {};
     profiles = (stored['profiles'] as Map<String, dynamic>?) ?? const {};
+    presets = (stored['presets'] as Map<String, dynamic>?) ?? const {};
     ufsSchedulers =
         (results[4] as DaemonOk).value as Map<String, dynamic>? ?? const {};
     gpuDetail =
@@ -505,6 +593,10 @@ class DashController extends ChangeNotifier {
         (results[10] as DaemonOk).value as Map<String, dynamic>? ?? const {};
     systemColors =
         (results[11] as DaemonOk).value as Map<String, dynamic>? ?? const {};
+    thermalDetail =
+        (results[12] as DaemonOk).value as Map<String, dynamic>? ?? const {};
+    daemonInfo =
+        (results[13] as DaemonOk).value as Map<String, dynamic>? ?? const {};
     connected = true;
     error = null;
     notifyListeners();
@@ -562,6 +654,9 @@ class DashController extends ChangeNotifier {
 
   Future<bool> setBypass(bool enabled, int threshold) =>
       _send('SET', 'bypass ${enabled ? 1 : 0} $threshold');
+
+  Future<bool> setChargeLimit(int percent) =>
+      _send('SET', 'charge.limit $percent');
 
   Future<bool> setTouchRate(int hz) => _send('SET', 'touch.profile $hz');
 
@@ -651,11 +746,42 @@ class DashController extends ChangeNotifier {
 
   Future<bool> resetRefresh() => _send('ACTION', 'refresh.reset');
 
+  /// Thermal guard ceiling in Celsius, 0 when off.
+  int get thermalGuardC => (thermalDetail['guardC'] as num?)?.toInt() ?? 0;
+
+  bool get thermalLimited => thermalDetail['limited'] == true;
+
+  bool get thermalSupported => thermalDetail['supported'] == true;
+
+  /// The daemon's protocol version and device name from `GET daemon`.
+  String? get daemonVersion => daemonInfo['version']?.toString();
+
+  String? get daemonDevice => daemonInfo['device']?.toString();
+
+  Future<bool> setThermalGuard(int celsius) =>
+      _send('SET', 'thermal.guard $celsius');
+
   /// Diagnostics are read on demand; loading them refreshes nothing else.
   Future<void> loadDiagnostics() async {
     final result = await client.request('GET', 'diagnostics');
     if (result case DaemonOk(:final value)) {
       diagnosticsDetail = value as Map<String, dynamic>? ?? const {};
+      notifyListeners();
+    } else if (result case DaemonError(:final message)) {
+      error = message;
+      notifyListeners();
+    }
+  }
+
+  /// Run the daemon self-test and merge its answer into the diagnostics view.
+  Future<void> runSelfTest() async {
+    final result = await client.request('ACTION', 'selftest');
+    if (result case DaemonOk(:final value)) {
+      diagnosticsDetail = {
+        ...diagnosticsDetail,
+        'selftest': value is Map<String, dynamic> ? value : const {},
+      };
+      error = null;
       notifyListeners();
     } else if (result case DaemonError(:final message)) {
       error = message;
@@ -692,4 +818,25 @@ class DashController extends ChangeNotifier {
 
   Future<bool> clearProfile(String package) =>
       _send('ACTION', 'app.clear $package');
+
+  /// Give one owned control back to the device.
+  Future<bool> releaseControl(String control) =>
+      _send('ACTION', 'release $control');
+
+  /// Save a named global preset.
+  Future<bool> savePreset(String name, AppProfileData profile) =>
+      _send('ACTION', 'preset.save $name ${jsonEncode(profile.toJson())}');
+
+  Future<bool> applyPreset(String name) =>
+      _send('ACTION', 'preset.apply $name');
+
+  Future<bool> deletePreset(String name) =>
+      _send('ACTION', 'preset.delete $name');
+
+  /// Release every control a preset applied.
+  Future<bool> releasePresetControls() => _send('ACTION', 'preset.release');
+
+  /// Import a profiles/presets document (JSON or `base64:`).
+  Future<bool> importProfiles(String document) =>
+      _send('SET', 'app.profiles.import $document');
 }

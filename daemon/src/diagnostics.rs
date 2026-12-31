@@ -98,6 +98,16 @@ fn hottest_zone() -> (Option<String>, Option<i64>) {
     }
 }
 
+/// The hottest thermal zone and its temperature in degrees Celsius.
+pub fn hottest() -> (Option<String>, Option<i64>) {
+    hottest_zone()
+}
+
+/// The hottest thermal zone temperature in degrees Celsius.
+pub fn hottest_celsius() -> Option<i64> {
+    hottest_zone().1
+}
+
 /// Memory in kilobytes, from `/proc/meminfo`.
 fn memory() -> (Option<i64>, Option<i64>) {
     let Ok(text) = std::fs::read_to_string("/proc/meminfo") else {
@@ -158,7 +168,7 @@ pub fn status() -> Value {
         "fccUA": charging::fcc_ua().ok(),
         "kernel": node::read(Path::new("/proc/sys/kernel/osrelease")).ok(),
         "swappiness": crate::memory::swappiness().ok(),
-        "touchRate": crate::touch::rate(),
+        "touchRate": crate::touch::effective_rate(),
         "zramMB": crate::zram::size_mb().ok(),
         "thermalZones": zones(),
         "log": entries()

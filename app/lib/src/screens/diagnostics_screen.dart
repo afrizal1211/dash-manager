@@ -1,7 +1,8 @@
-/// Health telemetry and the daemon error log.
+/// Health telemetry, the daemon self-test and the daemon error log.
 library;
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import '../ui.dart';
 
@@ -22,6 +23,14 @@ class _DiagnosticsScreenState extends State<DiagnosticsScreen> {
     });
   }
 
+  Future<void> _copyReport(String text) async {
+    await Clipboard.setData(ClipboardData(text: text));
+    if (!mounted) return;
+    ScaffoldMessenger.of(
+      context,
+    ).showSnackBar(const SnackBar(content: Text('Diagnostics report copied')));
+  }
+
   @override
   Widget build(BuildContext context) {
     return DashView(
@@ -29,6 +38,9 @@ class _DiagnosticsScreenState extends State<DiagnosticsScreen> {
         final detail = controller.diagnosticsDetail;
         final log = (detail['log'] as List?) ?? const [];
         final zones = (detail['thermalZones'] as List?) ?? const [];
+        final touch = controller.touchDetail;
+        final selftest = controller.selfTest;
+        final checks = (selftest?['checks'] as List?) ?? const [];
         return ListView(
           padding: const EdgeInsets.all(16),
           children: [
@@ -85,8 +97,127 @@ class _DiagnosticsScreenState extends State<DiagnosticsScreen> {
             ),
             const SizedBox(height: 12),
             SurfaceCard(
+              title: 'Self-test',
+              subtitle: selftest == null
+                  ? 'Read-only check of every daemon subsystem'
+                  : 'Summary: ${selftest['summary']}',
+              trailing: IconButton(
+                tooltip: 'Run self-test',
+                onPressed: controller.runSelfTest,
+                icon: const Icon(Icons.fact_check_outlined),
+              ),
+              child: checks.isEmpty
+                  ? Text(
+                      'Not run yet. Tap the check icon to inspect every subsystem.',
+                      style: Theme.of(context).textTheme.bodySmall,
+                    )
+                  : Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        for (final check in checks)
+                          Padding(
+                            padding: const EdgeInsets.symmetric(vertical: 4),
+                            child: Row(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                SizedBox(
+                                  width: 150,
+                                  child: Text(
+                                    (check as Map<String, dynamic>)['name']
+                                            as String? ??
+                                        '-',
+                                    style: const TextStyle(
+                                      color: DashColors.text,
+                                      fontWeight: FontWeight.w600,
+                                    ),
+                                  ),
+                                ),
+                                SizedBox(
+                                  width: 86,
+                                  child: Text(
+                                    check['state'] as String? ?? '-',
+                                    style: TextStyle(
+                                      color: _stateColor(
+                                        check['state'] as String?,
+                                      ),
+                                      fontSize: 12,
+                                      fontWeight: FontWeight.w600,
+                                    ),
+                                  ),
+                                ),
+                                Expanded(
+                                  child: Text(
+                                    check['detail'] as String? ?? '',
+                                    style: Theme.of(
+                                      context,
+                                    ).textTheme.bodySmall,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                      ],
+                    ),
+            ),
+            const SizedBox(height: 12),
+            SurfaceCard(
+              title: 'Touch output',
+              subtitle: '1000 Hz resampler metrics',
+              child: GridView.count(
+                crossAxisCount: 2,
+                shrinkWrap: true,
+                physics: const NeverScrollableScrollPhysics(),
+                mainAxisSpacing: 10,
+                crossAxisSpacing: 10,
+                childAspectRatio: 1.7,
+                children: [
+                  MetricTile(
+                    label: 'Panel rate',
+                    value: '${touch['panelRate'] ?? '-'}',
+                    unit: 'Hz',
+                  ),
+                  MetricTile(
+                    label: 'Output rate',
+                    value: '${touch['rate'] ?? '-'}',
+                    unit: 'Hz',
+                  ),
+                  MetricTile(
+                    label: 'Physical frames',
+                    value: '${touch['physicalFrames'] ?? '-'}',
+                  ),
+                  MetricTile(
+                    label: 'Injected frames',
+                    value: '${touch['injectedFrames'] ?? '-'}',
+                  ),
+                  MetricTile(
+                    label: 'Resampler',
+                    value: touch['resampled'] == true
+                        ? 'attached'
+                        : touch['resamplerError'] == null ||
+                              touch['resamplerError'] == 0
+                        ? 'idle'
+                        : 'error ${touch['resamplerError']}',
+                  ),
+                  MetricTile(
+                    label: 'Attachment',
+                    value: touch['attachment'] == 2
+                        ? 'direct'
+                        : touch['attachment'] == 1
+                        ? 'service'
+                        : 'none',
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(height: 12),
+            SurfaceCard(
               title: 'Thermal zones',
               subtitle: '${zones.length} sensors',
+              trailing: IconButton(
+                tooltip: 'Copy diagnostics report',
+                onPressed: () => _copyReport(controller.diagnosticsReport),
+                icon: const Icon(Icons.copy_all_outlined),
+              ),
               child: Column(
                 children: [
                   for (final zone in zones)
@@ -159,4 +290,11 @@ class _DiagnosticsScreenState extends State<DiagnosticsScreen> {
       },
     );
   }
+
+  static Color _stateColor(String? state) => switch (state) {
+    'ok' => DashColors.accent,
+    'drift' => DashColors.warn,
+    'unsupported' => DashColors.muted,
+    _ => DashColors.text,
+  };
 }

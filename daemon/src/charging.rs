@@ -34,6 +34,13 @@ const FCC_PATHS: [&str; 2] = [
     "/sys/class/power_supply/bms/constant_charge_current",
 ];
 
+/// The vendor smart-charging battery level ceiling. 0 clears it, 50..=100
+/// stops the charger at that level and resumes when the level drops again.
+pub const SOC_LIMIT_PATH: &str = "/sys/class/power_supply/usb/soc_limit";
+pub const SOC_LIMIT_OFF: i32 = 0;
+pub const SOC_LIMIT_MIN: i32 = 50;
+pub const SOC_LIMIT_MAX: i32 = 100;
+
 const CAPACITY_PATH: &str = "/sys/class/power_supply/battery/capacity";
 
 fn first_existing(paths: &[&str]) -> Option<PathBuf> {
@@ -173,6 +180,49 @@ pub fn bypass_target(
     })
 }
 
+/// Whether the kernel publishes the charge-limit node.
+pub fn charge_limit_supported() -> bool {
+    Path::new(SOC_LIMIT_PATH).exists()
+}
+
+/// Validate a charge limit: 0 (off) or 50..=100.
+pub fn validate_charge_limit(percent: i32) -> Result<(), String> {
+    if percent == SOC_LIMIT_OFF || (SOC_LIMIT_MIN..=SOC_LIMIT_MAX).contains(&percent) {
+        Ok(())
+    } else {
+        Err(format!(
+            "charge limit must be {SOC_LIMIT_OFF} or {SOC_LIMIT_MIN}..={SOC_LIMIT_MAX}"
+        ))
+    }
+}
+
+/// The live charge limit in percent, 0 when off, or `None` when unsupported.
+pub fn charge_limit() -> Option<i32> {
+    node::read_number(Path::new(SOC_LIMIT_PATH))
+        .ok()
+        .and_then(|value| i32::try_from(value).ok())
+}
+
+/// Apply a charge limit through the vendor smart-charging vote node.
+///
+/// The vendor thermal service stops the charger at the limit and restarts it
+/// when the level drops or the limit is cleared to 0. The write is verified
+/// by readback.
+pub fn set_charge_limit(percent: i32) -> Result<i32, String> {
+    validate_charge_limit(percent)?;
+    if !charge_limit_supported() {
+        return Err("no charge limit node is published".to_string());
+    }
+    let live = node::write(Path::new(SOC_LIMIT_PATH), &format!("{percent}\n"))?;
+    let actual: i32 = live
+        .parse()
+        .map_err(|_| format!("charge limit readback {live:?} is not numeric"))?;
+    if actual != percent {
+        return Err(format!("charge limit: asked {percent}, live {actual}"));
+    }
+    Ok(actual)
+}
+
 /// Turn bypass charging on or off, verified against the node.
 ///
 /// A repeated write is skipped: the OEM driver restarts its settling interval
@@ -230,5 +280,16 @@ mod tests {
         // A threshold without a level is refused, not guessed.
         assert!(bypass_target(true, 80, None, false).is_err());
         assert!(bypass_target(true, 50, Some(50), false).is_err());
+    }
+
+    #[test]
+    fn the_charge_limit_accepts_off_or_50_to_100() {
+        assert!(validate_charge_limit(0).is_ok());
+        assert!(validate_charge_limit(50).is_ok());
+        assert!(validate_charge_limit(80).is_ok());
+        assert!(validate_charge_limit(100).is_ok());
+        for bad in [-1, 1, 49, 101, 150] {
+            assert!(validate_charge_limit(bad).is_err(), "{bad}");
+        }
     }
 }

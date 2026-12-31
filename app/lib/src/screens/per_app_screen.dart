@@ -1,11 +1,14 @@
 /// Per-app profiles: build, edit and apply control sets for one package.
 library;
 
+import 'dart:convert';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../controller.dart';
 import '../ui.dart';
+import 'touch_screen.dart';
 
 const _appsChannel = MethodChannel('dash_manager/apps');
 
@@ -75,6 +78,36 @@ class PerAppScreen extends StatelessWidget {
               ),
             ),
             const SizedBox(height: 12),
+            if (controller.presets.isNotEmpty) ...[
+              Text(
+                'Global presets (${controller.presets.length})',
+                style: Theme.of(context).textTheme.titleMedium,
+              ),
+              const SizedBox(height: 8),
+              for (final entry in controller.presets.entries) ...[
+                _PresetTile(
+                  name: entry.key,
+                  data: AppProfileData.fromJson(
+                    (entry.value as Map<String, dynamic>?) ?? const {},
+                  ),
+                  busy: controller.busy,
+                  onApply: () => controller.applyPreset(entry.key),
+                  onDelete: () => controller.deletePreset(entry.key),
+                ),
+                const SizedBox(height: 10),
+              ],
+              Align(
+                alignment: Alignment.centerRight,
+                child: TextButton.icon(
+                  onPressed: controller.busy
+                      ? null
+                      : controller.releasePresetControls,
+                  icon: const Icon(Icons.restore),
+                  label: const Text('Release preset controls'),
+                ),
+              ),
+              const SizedBox(height: 12),
+            ],
             Row(
               children: [
                 Text(
@@ -82,6 +115,14 @@ class PerAppScreen extends StatelessWidget {
                   style: Theme.of(context).textTheme.titleMedium,
                 ),
                 const Spacer(),
+                TextButton.icon(
+                  onPressed: controller.busy || !controller.connected
+                      ? null
+                      : () => _openImport(context, controller),
+                  icon: const Icon(Icons.file_download_outlined),
+                  label: const Text('Import'),
+                ),
+                const SizedBox(width: 8),
                 FilledButton.icon(
                   onPressed: controller.busy
                       ? null
@@ -91,6 +132,17 @@ class PerAppScreen extends StatelessWidget {
                 ),
               ],
             ),
+            if (controller.profiles.isNotEmpty || controller.presets.isNotEmpty)
+              Align(
+                alignment: Alignment.centerRight,
+                child: TextButton.icon(
+                  onPressed: controller.busy || !controller.connected
+                      ? null
+                      : () => _openExport(context, controller),
+                  icon: const Icon(Icons.file_upload_outlined),
+                  label: const Text('Export JSON'),
+                ),
+              ),
             const SizedBox(height: 12),
             if (entries.isEmpty)
               const SurfaceCard(
@@ -139,7 +191,89 @@ extension on AppProfileData {
     swappiness: swappiness,
     charging: charging,
     bypass: bypass,
+    touch: touch,
+    displayColor: displayColor,
+    displayTemp: displayTemp,
+    sunlight: sunlight,
+    silky: silky,
+    video: video,
+    dolby: dolby,
+    displayExpert: displayExpert,
+    resolution: resolution,
+    zram: zram,
+    memoryDvfs: memoryDvfs,
+    refresh: refresh,
+    fpsgo: fpsgo,
+    chargeLimit: chargeLimit,
   );
+}
+
+/// Short human labels for the controls a profile carries.
+List<String> _controlSummary(AppProfileData data) => [
+  if (data.gpu != null) 'GPU ${data.gpu}',
+  if (data.gpuRange != null) 'GPU range',
+  if (data.gpuGovernor != null) 'GPU ${data.gpuGovernor}',
+  for (final MapEntry(key: policy, value: cluster) in data.cpu.entries)
+    if (cluster.governor != null)
+      'cpu$policy ${cluster.governor}'
+    else
+      'cpu$policy range',
+  if (data.cpuOnline != null) 'Cores ${data.cpuOnline!.join(',')}',
+  if (data.ufsScheduler != null) 'UFS ${data.ufsScheduler}',
+  if (data.brightness != null) 'Brightness ${data.brightness}',
+  if (data.swappiness != null) 'Swappiness ${data.swappiness}',
+  if (data.charging != null) 'Charge ${data.charging}',
+  if (data.bypass != null)
+    data.bypass!.enabled ? 'Bypass ${data.bypass!.threshold}%' : 'Bypass off',
+  if (data.touch != null) 'Touch ${data.touch} Hz',
+  if (data.memoryDvfs != null)
+    'DDR ${data.memoryDvfs!.first ~/ 1000000}-${data.memoryDvfs!.last ~/ 1000000} MHz',
+  if (data.refresh != null) 'Refresh ${data.refresh} Hz',
+  if (data.fpsgo != null) 'FPSGO ${data.fpsgo! ? 'on' : 'off'}',
+  if (data.chargeLimit != null)
+    data.chargeLimit == 0
+        ? 'Charge limit off'
+        : 'Charge limit ${data.chargeLimit}%',
+];
+
+class _PresetTile extends StatelessWidget {
+  const _PresetTile({
+    required this.name,
+    required this.data,
+    required this.busy,
+    required this.onApply,
+    required this.onDelete,
+  });
+
+  final String name;
+  final AppProfileData data;
+  final bool busy;
+  final VoidCallback onApply;
+  final VoidCallback onDelete;
+
+  @override
+  Widget build(BuildContext context) {
+    final controls = _controlSummary(data);
+    return SurfaceCard(
+      title: name,
+      subtitle: controls.isEmpty ? 'No controls set' : controls.join(' · '),
+      child: Row(
+        children: [
+          const Spacer(),
+          TextButton.icon(
+            onPressed: busy ? null : onApply,
+            icon: const Icon(Icons.play_arrow_outlined),
+            label: const Text('Apply'),
+          ),
+          IconButton(
+            tooltip: 'Remove preset',
+            onPressed: busy ? null : onDelete,
+            icon: const Icon(Icons.delete_outline, color: DashColors.danger),
+          ),
+        ],
+      ),
+    );
+  }
 }
 
 class _ProfileTile extends StatelessWidget {
@@ -165,28 +299,7 @@ class _ProfileTile extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final controls = <String>[
-      if (data.gpu != null) 'GPU ${data.gpu}',
-      if (data.gpuRange != null) 'GPU range',
-      if (data.gpuGovernor != null) 'GPU ${data.gpuGovernor}',
-      for (final MapEntry(key: policy, value: cluster) in data.cpu.entries)
-        if (cluster.governor != null)
-          'cpu$policy ${cluster.governor}'
-        else
-          'cpu$policy range',
-      if (data.cpuOnline != null) 'Cores ${data.cpuOnline!.join(',')}',
-      if (data.ufsScheduler != null) 'UFS ${data.ufsScheduler}',
-      if (data.brightness != null) 'Brightness ${data.brightness}',
-      if (data.swappiness != null) 'Swappiness ${data.swappiness}',
-      if (data.charging != null) 'Charge ${data.charging}',
-      if (data.bypass != null)
-        data.bypass!.enabled
-            ? 'Bypass ${data.bypass!.threshold}%'
-            : 'Bypass off',
-      if (data.memoryDvfs != null)
-        'DDR ${data.memoryDvfs!.first ~/ 1000000}-${data.memoryDvfs!.last ~/ 1000000} MHz',
-      if (data.refresh != null) 'Refresh ${data.refresh} Hz',
-    ];
+    final controls = _controlSummary(data);
     return SurfaceCard(
       title: package,
       subtitle: controls.isEmpty ? 'No controls set' : controls.join(' · '),
@@ -317,6 +430,10 @@ class _ProfileEditorState extends State<_ProfileEditor> {
   late int _memoryMax;
   late bool _useRefresh;
   late int _refresh;
+  late bool _useFpsgo;
+  late bool _fpsgo;
+  late bool _useChargeLimit;
+  late int _chargeLimit;
   String? _validation;
 
   @override
@@ -373,6 +490,10 @@ class _ProfileEditorState extends State<_ProfileEditor> {
     _memoryMax = data.memoryDvfs?.last ?? 9594;
     _useRefresh = data.refresh != null;
     _refresh = data.refresh ?? 120;
+    _useFpsgo = data.fpsgo != null;
+    _fpsgo = data.fpsgo ?? true;
+    _useChargeLimit = data.chargeLimit != null;
+    _chargeLimit = data.chargeLimit ?? 80;
   }
 
   @override
@@ -451,6 +572,46 @@ class _ProfileEditorState extends State<_ProfileEditor> {
     }
   }
 
+  AppProfileData _profile() => AppProfileData(
+    enabled: _enabled,
+    gpu: _useGpu ? _gpu : null,
+    gpuRange: _useGpuRange ? [_gpuMin * 1_000_000, _gpuMax * 1_000_000] : null,
+    gpuGovernor: _useGpuGovernor ? _gpuGovernor : null,
+    cpu: {
+      for (final policy in widget.controller.cpuPolicies)
+        if (_useCpuGovernor[policy] == true || _useCpuRange[policy] == true)
+          '$policy': CpuClusterData(
+            governor: _useCpuGovernor[policy] == true
+                ? _cpuGovernor[policy]
+                : null,
+            range: _useCpuRange[policy] == true
+                ? [_cpuMin[policy]! * 1000, _cpuMax[policy]! * 1000]
+                : null,
+          ),
+    },
+    cpuOnline: _useCpuOnline ? _cpuOnline : null,
+    ufsScheduler: _useUfsScheduler ? _ufsScheduler : null,
+    brightness: _useBrightness ? _brightness : null,
+    swappiness: _useSwappiness ? _swappiness : null,
+    charging: _useCharging ? _charging : null,
+    bypass: _useBypass
+        ? BypassData(enabled: _bypassEnabled, threshold: _bypassThreshold)
+        : null,
+    touch: _useTouch ? _touch : null,
+    displayColor: _useDisplayColor ? _displayColor : null,
+    displayTemp: _useDisplayTemp ? _displayTemp : null,
+    sunlight: _useSunlight ? _sunlight : null,
+    silky: _useSilky ? _silky : null,
+    video: _useVideo ? _video : null,
+    dolby: _useDolby ? _dolby : null,
+    memoryDvfs: _useMemoryDvfs
+        ? [_memoryMin * 1_000_000, _memoryMax * 1_000_000]
+        : null,
+    refresh: _useRefresh ? _refresh : null,
+    fpsgo: _useFpsgo ? _fpsgo : null,
+    chargeLimit: _useChargeLimit ? _chargeLimit : null,
+  );
+
   Future<void> _save() async {
     final name = _package.text.trim();
     if (name.isEmpty || name.contains(RegExp(r'\s'))) {
@@ -463,50 +624,24 @@ class _ProfileEditorState extends State<_ProfileEditor> {
       );
       return;
     }
-    final profile = AppProfileData(
-      enabled: _enabled,
-      gpu: _useGpu ? _gpu : null,
-      gpuRange: _useGpuRange
-          ? [_gpuMin * 1_000_000, _gpuMax * 1_000_000]
-          : null,
-      gpuGovernor: _useGpuGovernor ? _gpuGovernor : null,
-      cpu: {
-        for (final policy in widget.controller.cpuPolicies)
-          if (_useCpuGovernor[policy] == true || _useCpuRange[policy] == true)
-            '$policy': CpuClusterData(
-              governor: _useCpuGovernor[policy] == true
-                  ? _cpuGovernor[policy]
-                  : null,
-              range: _useCpuRange[policy] == true
-                  ? [_cpuMin[policy]! * 1000, _cpuMax[policy]! * 1000]
-                  : null,
-            ),
-      },
-      cpuOnline: _useCpuOnline ? _cpuOnline : null,
-      ufsScheduler: _useUfsScheduler ? _ufsScheduler : null,
-      brightness: _useBrightness ? _brightness : null,
-      swappiness: _useSwappiness ? _swappiness : null,
-      charging: _useCharging ? _charging : null,
-      bypass: _useBypass
-          ? BypassData(enabled: _bypassEnabled, threshold: _bypassThreshold)
-          : null,
-      touch: _useTouch ? _touch : null,
-      displayColor: _useDisplayColor ? _displayColor : null,
-      displayTemp: _useDisplayTemp ? _displayTemp : null,
-      sunlight: _useSunlight ? _sunlight : null,
-      silky: _useSilky ? _silky : null,
-      video: _useVideo ? _video : null,
-      dolby: _useDolby ? _dolby : null,
-      memoryDvfs: _useMemoryDvfs
-          ? [_memoryMin * 1_000_000, _memoryMax * 1_000_000]
-          : null,
-      refresh: _useRefresh ? _refresh : null,
-    );
-    final ok = await widget.controller.saveProfile(name, profile);
+    final ok = await widget.controller.saveProfile(name, _profile());
     if (!mounted) return;
     if (ok) {
       Navigator.pop(context, true);
     } else {
+      setState(() => _validation = widget.controller.error);
+    }
+  }
+
+  Future<void> _saveAsPreset() async {
+    final name = await showDialog<String>(
+      context: context,
+      builder: (context) => const _PresetNameDialog(),
+    );
+    if (name == null || !mounted) return;
+    final ok = await widget.controller.savePreset(name, _profile());
+    if (!mounted) return;
+    if (!ok) {
       setState(() => _validation = widget.controller.error);
     }
   }
@@ -705,6 +840,25 @@ class _ProfileEditorState extends State<_ProfileEditor> {
                 ),
               SwitchListTile(
                 contentPadding: EdgeInsets.zero,
+                title: const Text('Charge limit'),
+                value: _useChargeLimit,
+                onChanged: (value) => setState(() => _useChargeLimit = value),
+              ),
+              if (_useChargeLimit)
+                Wrap(
+                  spacing: 8,
+                  children: [
+                    for (final percent in [0, 60, 70, 80, 90, 100])
+                      ChoiceChip(
+                        label: Text(percent == 0 ? 'Off' : '$percent%'),
+                        selected: _chargeLimit == percent,
+                        onSelected: (_) =>
+                            setState(() => _chargeLimit = percent),
+                      ),
+                  ],
+                ),
+              SwitchListTile(
+                contentPadding: EdgeInsets.zero,
                 title: const Text('Bypass charging'),
                 value: _useBypass,
                 onChanged: (value) => setState(() => _useBypass = value),
@@ -743,9 +897,9 @@ class _ProfileEditorState extends State<_ProfileEditor> {
                 Wrap(
                   spacing: 8,
                   children: [
-                    for (final hz in [120, 240])
+                    for (final hz in [120, 240, 1000])
                       ChoiceChip(
-                        label: Text('$hz Hz'),
+                        label: Text(touchRateLabel(hz)),
                         selected: _touch == hz,
                         onSelected: (_) => setState(() => _touch = hz),
                       ),
@@ -801,6 +955,27 @@ class _ProfileEditorState extends State<_ProfileEditor> {
                         label: Text('$hz Hz'),
                         selected: _refresh == hz,
                         onSelected: (_) => setState(() => _refresh = hz),
+                      ),
+                  ],
+                ),
+              SwitchListTile(
+                contentPadding: EdgeInsets.zero,
+                title: const Text('FPSGO'),
+                value: _useFpsgo,
+                onChanged: (value) => setState(() => _useFpsgo = value),
+              ),
+              if (_useFpsgo)
+                Wrap(
+                  spacing: 8,
+                  children: [
+                    for (final (enabled, label) in [
+                      (true, 'On'),
+                      (false, 'Off'),
+                    ])
+                      ChoiceChip(
+                        label: Text(label),
+                        selected: _fpsgo == enabled,
+                        onSelected: (_) => setState(() => _fpsgo = enabled),
                       ),
                   ],
                 ),
@@ -899,6 +1074,11 @@ class _ProfileEditorState extends State<_ProfileEditor> {
         ),
       ),
       actions: [
+        if (!widget.controller.busy && widget.controller.connected)
+          TextButton(
+            onPressed: () => _saveAsPreset(),
+            child: const Text('Save as preset'),
+          ),
         TextButton(
           onPressed: () => Navigator.pop(context, false),
           child: const Text('Cancel'),
@@ -907,6 +1087,201 @@ class _ProfileEditorState extends State<_ProfileEditor> {
           onPressed: widget.controller.busy ? null : _save,
           child: const Text('Save & apply'),
         ),
+      ],
+    );
+  }
+}
+
+/// Show the whole profiles/presets document for export.
+Future<void> _openExport(
+  BuildContext context,
+  DashController controller,
+) async {
+  final document = const JsonEncoder.withIndent(
+    '  ',
+  ).convert({'profiles': controller.profiles, 'presets': controller.presets});
+  await showDialog<void>(
+    context: context,
+    builder: (context) => AlertDialog(
+      backgroundColor: DashColors.surface,
+      title: const Text('Export profiles'),
+      content: SizedBox(
+        width: 520,
+        child: SingleChildScrollView(
+          child: SelectableText(
+            document,
+            style: const TextStyle(
+              fontFamily: 'monospace',
+              fontSize: 12,
+              color: DashColors.text,
+            ),
+          ),
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(context),
+          child: const Text('Close'),
+        ),
+      ],
+    ),
+  );
+}
+
+/// Paste a JSON or base64 document and import it.
+Future<void> _openImport(
+  BuildContext context,
+  DashController controller,
+) async {
+  final imported = await showDialog<bool>(
+    context: context,
+    builder: (context) => _ImportDialog(controller: controller),
+  );
+  if (imported == true && context.mounted) {
+    await controller.refresh();
+  }
+}
+
+class _ImportDialog extends StatefulWidget {
+  const _ImportDialog({required this.controller});
+
+  final DashController controller;
+
+  @override
+  State<_ImportDialog> createState() => _ImportDialogState();
+}
+
+class _ImportDialogState extends State<_ImportDialog> {
+  final _text = TextEditingController();
+  String? _error;
+
+  @override
+  void dispose() {
+    _text.dispose();
+    super.dispose();
+  }
+
+  Future<void> _import() async {
+    final raw = _text.text.trim();
+    if (raw.isEmpty) {
+      setState(() => _error = 'Paste a JSON document first');
+      return;
+    }
+    final document = raw.startsWith('{')
+        ? raw
+        : 'base64:${base64Encode(utf8.encode(raw))}';
+    final ok = await widget.controller.importProfiles(document);
+    if (!mounted) return;
+    if (ok) {
+      Navigator.pop(context, true);
+    } else {
+      setState(() => _error = widget.controller.error);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      backgroundColor: DashColors.surface,
+      title: const Text('Import profiles'),
+      content: SizedBox(
+        width: 520,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            TextField(
+              controller: _text,
+              maxLines: 8,
+              decoration: const InputDecoration(
+                labelText: 'JSON or base64 document',
+                hintText: '{"profiles":{...},"presets":{...}}',
+              ),
+            ),
+            if (_error != null) ...[
+              const SizedBox(height: 8),
+              ErrorBanner(message: _error!),
+            ],
+          ],
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(context, false),
+          child: const Text('Cancel'),
+        ),
+        FilledButton(
+          onPressed: widget.controller.busy ? null : _import,
+          child: const Text('Import'),
+        ),
+      ],
+    );
+  }
+}
+
+class _PresetNameDialog extends StatefulWidget {
+  const _PresetNameDialog();
+
+  @override
+  State<_PresetNameDialog> createState() => _PresetNameDialogState();
+}
+
+class _PresetNameDialogState extends State<_PresetNameDialog> {
+  final _name = TextEditingController();
+  String? _error;
+
+  @override
+  void dispose() {
+    _name.dispose();
+    super.dispose();
+  }
+
+  void _submit() {
+    final name = _name.text.trim();
+    if (name.isEmpty || name.contains(RegExp(r'\s'))) {
+      setState(
+        () => _error = 'Preset name must be 1..=64 characters, no spaces',
+      );
+      return;
+    }
+    if (name.length > 64) {
+      setState(() => _error = 'Preset name is too long');
+      return;
+    }
+    Navigator.pop(context, name);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      backgroundColor: DashColors.surface,
+      title: const Text('Preset name'),
+      content: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          TextField(
+            controller: _name,
+            autofocus: true,
+            maxLength: 64,
+            decoration: const InputDecoration(
+              labelText: 'Name',
+              hintText: 'gaming',
+            ),
+            onSubmitted: (_) => _submit(),
+          ),
+          if (_error != null) ...[
+            const SizedBox(height: 8),
+            ErrorBanner(message: _error!),
+          ],
+        ],
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(context),
+          child: const Text('Cancel'),
+        ),
+        FilledButton(onPressed: _submit, child: const Text('Save')),
       ],
     );
   }

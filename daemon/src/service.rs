@@ -16,6 +16,7 @@ use crate::per_app::{Control, Profile, Target, is_cpu_policy};
 use crate::protocol;
 use crate::store;
 use crate::touch;
+use crate::touch_resampler;
 use crate::vendor_binder;
 use crate::zram;
 use serde_json::{Value, json};
@@ -27,6 +28,15 @@ use std::sync::Mutex;
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum Original {
     Text(String),
+}
+
+impl Original {
+    /// The original value as text, for the status report.
+    pub fn text(&self) -> &str {
+        match self {
+            Self::Text(value) => value,
+        }
+    }
 }
 
 /// Who asked for the current value.
@@ -49,6 +59,10 @@ struct Owned {
 pub struct Service {
     owned: BTreeMap<Control, Owned>,
     active_app: Option<String>,
+    /// Thermal guard ceiling in Celsius, 0 when off.
+    thermal_guard: i32,
+    /// Whether the guard is currently holding CPU limits back.
+    thermal_limited: bool,
 }
 
 static SERVICE: std::sync::OnceLock<Mutex<Service>> = std::sync::OnceLock::new();
@@ -58,6 +72,55 @@ fn service() -> std::sync::MutexGuard<'static, Service> {
         .get_or_init(|| Mutex::new(Service::default()))
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
+/// Thermal guard thresholds in degrees Celsius.
+pub const THERMAL_GUARD_OFF: i32 = 0;
+pub const THERMAL_GUARD_MIN: i32 = 35;
+pub const THERMAL_GUARD_MAX: i32 = 60;
+
+/// What the thermal guard should do at one temperature reading.
+///
+/// `Hold` leaves the CPU limits alone. A guard at ceiling `c` takes the CPU
+/// limits (`THERMAL_CPU_LIMITS`, `cpuN <kHz>` per policy) at or above `c`,
+/// and gives them back below `c`, with 3 degrees of hysteresis so a reading on
+/// the boundary does not flap the limits. No guard and no reading never limit.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ThermalDecision {
+    Hold,
+    Limit,
+    Clear,
+}
+
+pub fn thermal_decision(
+    guard_c: i32,
+    hottest_c: Option<i64>,
+    currently_limited: bool,
+) -> ThermalDecision {
+    let Some(hottest) = hottest_c else {
+        return if currently_limited {
+            ThermalDecision::Clear
+        } else {
+            ThermalDecision::Hold
+        };
+    };
+    if guard_c > THERMAL_GUARD_OFF && hottest >= i64::from(guard_c) {
+        ThermalDecision::Limit
+    } else if currently_limited && hottest > i64::from(guard_c - 3) && guard_c > THERMAL_GUARD_OFF {
+        ThermalDecision::Hold
+    } else if currently_limited {
+        ThermalDecision::Clear
+    } else {
+        ThermalDecision::Hold
+    }
+}
+
+/// Write the MediaTek FPSGO switch and return what the node holds.
+fn write_fpsgo(enabled: bool) -> Result<String, String> {
+    node::write(
+        Path::new(dash::FPSGO_ENABLE),
+        if enabled { "1" } else { "0" },
+    )
 }
 
 /// The bit a control occupies in the ownership mask reported to the app.
@@ -95,6 +158,8 @@ pub fn control_bit(control: &Control) -> u32 {
         Control::Zram => 1 << 24,
         Control::MemoryDvfs => 1 << 25,
         Control::Refresh => 1 << 26,
+        Control::Fpsgo => 1 << 27,
+        Control::ChargeLimit => 1 << 28,
     }
 }
 
@@ -233,6 +298,11 @@ fn validate_control(control: &Control, target: &Target) -> Result<(), String> {
         (Control::MemoryDvfs, _) => Err("memory DVFS minimum is above maximum".into()),
         (Control::Refresh, Target::Refresh(hz)) if (10..=240).contains(hz) => Ok(()),
         (Control::Refresh, _) => Err("refresh rate is outside 10..=240".into()),
+        (Control::Fpsgo, Target::Fpsgo(_)) => Ok(()),
+        (Control::ChargeLimit, Target::ChargeLimit(percent)) => {
+            charging::validate_charge_limit(*percent)
+        }
+        (Control::ChargeLimit, _) => Err("control and target do not match".into()),
         _ => Err("control and target do not match".into()),
     }
 }
@@ -436,6 +506,17 @@ impl Service {
                 self.install_original(control.clone(), Original::Text(live.to_string()), owner);
                 crate::resolution::apply_refresh(*hz)?;
             }
+            (Control::Fpsgo, Target::Fpsgo(enabled)) => {
+                let live = node::read_number(Path::new(dash::FPSGO_ENABLE))?;
+                self.install_original(control.clone(), Original::Text(live.to_string()), owner);
+                write_fpsgo(*enabled)?;
+            }
+            (Control::ChargeLimit, Target::ChargeLimit(percent)) => {
+                let live = charging::charge_limit()
+                    .ok_or_else(|| "no charge limit node is published".to_string())?;
+                self.install_original(control.clone(), Original::Text(live.to_string()), owner);
+                charging::set_charge_limit(*percent)?;
+            }
             _ => return Err(format!("control {control:?} cannot be applied")),
         }
         if let Some(entry) = self.owned.get_mut(&control) {
@@ -610,6 +691,15 @@ impl Service {
                     _ => crate::resolution::reset_refresh()?,
                 }
             }
+            (Control::Fpsgo, Original::Text(value)) => {
+                write_fpsgo(value == "1")?;
+            }
+            (Control::ChargeLimit, Original::Text(value)) => {
+                let original: i32 = value
+                    .parse()
+                    .map_err(|_| format!("bad original charge limit {value:?}"))?;
+                charging::set_charge_limit(original)?;
+            }
         }
         Ok(())
     }
@@ -655,6 +745,7 @@ impl Service {
         };
         let mut errors = Vec::new();
         let active_app = state.active_app.clone();
+        self.thermal_guard = crate::thermal_guard::remembered();
         for entry in state.entries {
             if active_app.is_some() && entry.owner == Owner::App {
                 continue;
@@ -737,6 +828,9 @@ impl Service {
         }
         if owner.is_none_or(|wanted| wanted == Owner::App) {
             self.active_app = None;
+            // Releasing the foreground package must also forget it on disk,
+            // or a restart would resume a profile that is no longer active.
+            self.persist();
         }
         errors
     }
@@ -773,6 +867,11 @@ pub fn maintain_bypass() {
     }
 }
 
+/// Run one tick of the thermal guard and report what it did.
+pub fn maintain_thermal_guard() -> ThermalDecision {
+    service().maintain_thermal_guard()
+}
+
 /// Re-drive every owned control, one at a time, after the device woke up.
 ///
 /// A display off/on cycle or a vendor reset can drop GPU, CPU and memory
@@ -785,7 +884,12 @@ pub fn reassert() {
     let controls: Vec<Control> = service
         .owned
         .keys()
-        .filter(|control| !matches!(control, Control::Bypass | Control::Zram))
+        .filter(|control| {
+            !matches!(
+                control,
+                Control::Bypass | Control::Zram | Control::ChargeLimit
+            )
+        })
         .cloned()
         .collect();
     for control in controls {
@@ -813,6 +917,127 @@ impl Service {
         self.apply(control, target, Owner::Global)
     }
 
+    /// Run one tick of the thermal guard.
+    ///
+    /// Only the guard's own limit state is touched: nothing here goes through
+    /// the ownership table, so a user's other controls are never released by
+    /// a temperature spike. Returns what the guard is holding now.
+    fn maintain_thermal_guard(&mut self) -> ThermalDecision {
+        let guard_c = self.thermal_guard;
+        let hottest = crate::diagnostics::hottest_celsius();
+        let decision = thermal_decision(guard_c, hottest, self.thermal_limited);
+        match decision {
+            ThermalDecision::Hold => {}
+            ThermalDecision::Limit => {
+                if !self.thermal_limited {
+                    if let Err(error) = crate::thermal_guard::limit() {
+                        crate::diagnostics::record(
+                            crate::diagnostics::AREA_CONTROL,
+                            "warn",
+                            "thermal.guard",
+                            &error,
+                        );
+                        return ThermalDecision::Hold;
+                    }
+                    self.thermal_limited = true;
+                }
+            }
+            ThermalDecision::Clear => {
+                if self.thermal_limited {
+                    let overrides = self.cpu_range_ceilings();
+                    if let Err(error) = crate::thermal_guard::clear(&overrides) {
+                        crate::diagnostics::record(
+                            crate::diagnostics::AREA_CONTROL,
+                            "warn",
+                            "thermal.guard",
+                            &error,
+                        );
+                        return ThermalDecision::Hold;
+                    }
+                    self.thermal_limited = false;
+                }
+            }
+        }
+        decision
+    }
+
+    /// The active CPU range ceilings, so the guard never raises a cluster
+    /// above a range the user asked for.
+    fn cpu_range_ceilings(&self) -> Vec<(i32, i64)> {
+        self.owned
+            .iter()
+            .filter_map(|(control, entry)| match (control, &entry.applied) {
+                (Control::CpuRange(policy), Target::CpuRange { max_khz, .. }) => {
+                    Some((*policy, i64::from(*max_khz)))
+                }
+                _ => None,
+            })
+            .collect()
+    }
+
+    fn set_thermal_guard(&mut self, guard_c: i32) -> Result<(), String> {
+        if guard_c != THERMAL_GUARD_OFF
+            && !(THERMAL_GUARD_MIN..=THERMAL_GUARD_MAX).contains(&guard_c)
+        {
+            return Err(format!(
+                "thermal guard must be {THERMAL_GUARD_OFF} or {THERMAL_GUARD_MIN}..={THERMAL_GUARD_MAX}"
+            ));
+        }
+        let previous = self.thermal_guard;
+        self.thermal_guard = guard_c;
+        self.maintain_thermal_guard();
+        if guard_c == THERMAL_GUARD_OFF && self.thermal_limited {
+            self.thermal_guard = previous;
+            return Err("thermal guard could not give the CPU limits back".into());
+        }
+        crate::thermal_guard::remember(guard_c)?;
+        Ok(())
+    }
+
+    /// Give one control back to the device, from the CLI or the app.
+    fn release_control(&mut self, control: Control) -> Result<(), String> {
+        self.release(control)
+    }
+
+    /// Apply a global preset: every control it names is written, and a failed
+    /// write puts back the controls it already changed (or releases the ones
+    /// it newly took), so the device is never left half-changed.
+    fn apply_preset(&mut self, profile: &Profile) -> Result<(), String> {
+        profile.validate()?;
+        let mut previous: Vec<(Control, Option<(Original, Target)>)> = Vec::new();
+        for (control, target) in profile.controls() {
+            let before = self
+                .owned
+                .get(&control)
+                .filter(|entry| entry.owner == Owner::Global)
+                .map(|entry| (entry.original.clone(), entry.applied.clone()));
+            if let Err(error) = self.apply_global(control.clone(), target) {
+                let mut rollback = Vec::new();
+                for (control, before) in previous.into_iter().rev() {
+                    match before {
+                        Some((original, applied)) => {
+                            if let Err(failure) =
+                                self.apply(control.clone(), applied, Owner::Global)
+                            {
+                                rollback.push(failure);
+                            } else if let Some(entry) = self.owned.get_mut(&control) {
+                                entry.original = original;
+                            }
+                        }
+                        None => {
+                            if let Err(failure) = self.release(control) {
+                                rollback.push(failure);
+                            }
+                        }
+                    }
+                }
+                self.persist();
+                return Err(format!("{error} (rollback errors: {rollback:?})"));
+            }
+            previous.push((control, before));
+        }
+        Ok(())
+    }
     /// Leave the current app (restoring app-owned controls), then apply the
     /// given package's profile if it is enabled. A failed apply rolls back
     /// every control already written so no profile is half-applied.
@@ -1002,6 +1227,8 @@ fn get(target: &str) -> Result<Value, String> {
             "voltageUV": charging::voltage_uv(),
             "status": charging::status(),
             "temperatureC": charging::temperature_tenths().map(|tenths| tenths as f64 / 10.0),
+            "chargeLimitSupported": charging::charge_limit_supported(),
+            "chargeLimit": charging::charge_limit(),
         })),
         "memory" => {
             let (algorithms, active) = memory::zram_algorithms()?;
@@ -1020,9 +1247,16 @@ fn get(target: &str) -> Result<Value, String> {
         "touch" => Ok(json!({
             "supported": touch::supported(),
             "halAvailable": vendor_binder::touch_available(),
-            "rate": touch::rate(),
+            "rate": touch::effective_rate(),
+            "panelRate": touch::rate(),
             "boost": touch::boost(),
             "rates": touch::RATES,
+            "resampled": touch_resampler::ready_hz() == touch_resampler::OUTPUT_HZ,
+            "resamplerReady": touch_resampler::ready_hz(),
+            "resamplerError": touch_resampler::last_error(),
+            "attachment": touch_resampler::attachment_path(),
+            "physicalFrames": touch_resampler::physical_frames(),
+            "injectedFrames": touch_resampler::injected_frames(),
         })),
         "resolution" => Ok({
             let mut status = crate::resolution::status();
@@ -1046,12 +1280,38 @@ fn get(target: &str) -> Result<Value, String> {
                 .iter()
                 .map(|(control, entry)| (control.name().to_string(), entry.applied.json()))
                 .collect::<serde_json::Map<String, Value>>(),
+            "entries": service
+                .owned
+                .iter()
+                .map(|(control, entry)| json!({
+                    "control": control.name(),
+                    "owner": match entry.owner {
+                        Owner::Global => "global",
+                        Owner::App => "app",
+                    },
+                    "original": entry.original.text(),
+                    "applied": entry.applied.json(),
+                }))
+                .collect::<Vec<_>>(),
         })),
         "fpsgo" => Ok(json!({
             "supported": Path::new(dash::FPSGO_ENABLE).exists(),
             "enabled": node::read_number(Path::new(dash::FPSGO_ENABLE)).ok(),
         })),
-        "app.profiles" => Ok(json!({"profiles": store::load()?.profiles})),
+        "thermal" => Ok(json!({
+            "supported": crate::thermal_guard::supported(),
+            "guardC": service.thermal_guard,
+            "limited": service.thermal_limited,
+            "hottestC": diagnostics::hottest_celsius(),
+            "maxKHz": dash::CPU_POLICIES
+                .iter()
+                .map(|policy| crate::thermal_guard::live_max(*policy))
+                .collect::<Vec<_>>(),
+        })),
+        "app.profiles" => {
+            let config = store::load()?;
+            Ok(json!({"profiles": config.profiles, "presets": config.presets}))
+        }
         "settings" => {
             let (min_hz, max_hz) = crate::gpu::live()?;
             let (_, gpu_governor) = crate::gpu::governor()?;
@@ -1156,12 +1416,12 @@ fn set(rest: &str) -> Result<Value, String> {
         }
         "fpsgo" => {
             let enabled = match value.trim() {
-                "1" | "true" | "on" => "1",
-                "0" | "false" | "off" => "0",
+                "1" | "true" | "on" => true,
+                "0" | "false" | "off" => false,
                 other => return Err(format!("invalid fpsgo value {other}")),
             };
-            let readback = node::write(Path::new(dash::FPSGO_ENABLE), &format!("{enabled}\n"))?;
-            Ok(json!({"enabled": readback}))
+            service.apply_global(Control::Fpsgo, Target::Fpsgo(enabled))?;
+            Ok(json!({"enabled": enabled}))
         }
         "gpu.profile" => {
             let profile: u8 = value
@@ -1349,6 +1609,25 @@ fn set(rest: &str) -> Result<Value, String> {
             service.apply_global(Control::Refresh, Target::Refresh(hz))?;
             Ok(json!({"hz": hz}))
         }
+        "charge.limit" => {
+            let percent: i32 = value
+                .trim()
+                .parse()
+                .map_err(|_| "charge limit must be an integer percent".to_string())?;
+            service.apply_global(Control::ChargeLimit, Target::ChargeLimit(percent))?;
+            Ok(json!({"limit": percent}))
+        }
+        "thermal.guard" => {
+            let guard: i32 = value
+                .trim()
+                .parse()
+                .map_err(|_| "thermal guard needs a temperature in Celsius".to_string())?;
+            service.set_thermal_guard(guard)?;
+            Ok(json!({
+                "guardC": service.thermal_guard,
+                "limited": service.thermal_limited,
+            }))
+        }
         "app.profile" => {
             let request: Value =
                 serde_json::from_str(value).map_err(|error| format!("app.profile: {error}"))?;
@@ -1365,8 +1644,367 @@ fn set(rest: &str) -> Result<Value, String> {
             service.set_profile(package, profile.clone())?;
             Ok(json!({"package": package, "profile": profile}))
         }
+        "app.profiles.import" => {
+            let raw = if let Some(text) = value.trim().strip_prefix("base64:") {
+                decode_base64(text)?
+            } else if value.trim().starts_with('{') {
+                value.trim().to_string()
+            } else {
+                return Err("import needs a JSON document".into());
+            };
+            let incoming: Value =
+                serde_json::from_str(&raw).map_err(|error| format!("import: {error}"))?;
+            let profiles: BTreeMap<String, Profile> = match incoming.get("profiles") {
+                Some(Value::Object(map)) => map
+                    .iter()
+                    .map(|(package, profile)| {
+                        Profile::parse(profile)
+                            .map(|profile| (package.clone(), profile))
+                            .map_err(|error| format!("{package}: {error}"))
+                    })
+                    .collect::<Result<_, _>>()?,
+                _ => return Err("import needs a profiles object".into()),
+            };
+            let presets: BTreeMap<String, Profile> = match incoming.get("presets") {
+                Some(Value::Object(map)) => map
+                    .iter()
+                    .map(|(name, profile)| {
+                        Profile::parse(profile)
+                            .map(|profile| (name.clone(), profile))
+                            .map_err(|error| format!("preset {name}: {error}"))
+                    })
+                    .collect::<Result<_, _>>()?,
+                _ => BTreeMap::new(),
+            };
+            let mut config = store::load()?;
+            config.profiles.extend(profiles.clone());
+            config.presets.extend(presets.clone());
+            store::save(&config)?;
+            Ok(json!({
+                "profiles": profiles.len(),
+                "presets": presets.len(),
+            }))
+        }
         other => Err(format!("unknown setting {other}")),
     }
+}
+
+/// Decode a standard base64 string (the app shares the JSON as base64 so the
+/// line protocol never sees raw newlines).
+fn decode_base64(input: &str) -> Result<String, String> {
+    let cleaned: Vec<u8> = input
+        .bytes()
+        .filter(|byte| !byte.is_ascii_whitespace())
+        .collect();
+    if !cleaned.len().is_multiple_of(4) {
+        return Err("import: invalid base64 length".into());
+    }
+    let mut out = Vec::with_capacity(cleaned.len() / 4 * 3);
+    let table = |byte: u8| -> Result<u8, String> {
+        match byte {
+            b'A'..=b'Z' => Ok(byte - b'A'),
+            b'a'..=b'z' => Ok(byte - b'a' + 26),
+            b'0'..=b'9' => Ok(byte - b'0' + 52),
+            b'+' => Ok(62),
+            b'/' => Ok(63),
+            _ => Err("import: invalid base64 character".into()),
+        }
+    };
+    for chunk in cleaned.as_chunks::<4>().0 {
+        let (a, b) = (table(chunk[0])?, table(chunk[1])?);
+        out.push((a << 2) | (b >> 4));
+        if chunk[2] != b'=' {
+            let c = table(chunk[2])?;
+            out.push((b << 4) | (c >> 2));
+            if chunk[3] != b'=' {
+                let d = table(chunk[3])?;
+                out.push((c << 6) | d);
+            }
+        } else if chunk[3] != b'=' {
+            return Err("import: invalid base64 padding".into());
+        }
+    }
+    String::from_utf8(out).map_err(|_| "import: not UTF-8".into())
+}
+
+/// Whether the daemon's control socket accepts a connection.
+fn socket_listening() -> bool {
+    #[cfg(target_os = "android")]
+    use std::os::android::net::SocketAddrExt;
+    #[cfg(not(target_os = "android"))]
+    use std::os::linux::net::SocketAddrExt;
+    use std::os::unix::net::{SocketAddr, UnixStream};
+    let Ok(address) = SocketAddr::from_abstract_name(protocol::SOCKET_NAME.as_bytes()) else {
+        return false;
+    };
+    // Non-blocking: a busy daemon must not make the self-test wait.
+    match UnixStream::connect_addr(&address) {
+        Ok(stream) => stream.set_nonblocking(true).is_ok(),
+        Err(_) => false,
+    }
+}
+
+/// One self-test subsystem line: name, state (`ok`, `drift`, `unsupported`,
+/// `idle`) and a human detail. Read-only, so it is safe to run any time.
+fn selftest_entry(name: &str, state: &str, detail: impl Into<String>) -> Value {
+    json!({"name": name, "state": state, "detail": detail.into()})
+}
+
+/// Count self-test entries by state. Unknown states count as `other`.
+pub fn selftest_summary(checks: &[Value]) -> Value {
+    let mut summary = json!({"ok": 0, "drift": 0, "unsupported": 0, "idle": 0, "other": 0});
+    for check in checks {
+        let state = check["state"].as_str().unwrap_or("other");
+        let key = if matches!(state, "ok" | "drift" | "unsupported" | "idle") {
+            state
+        } else {
+            "other"
+        };
+        let current = summary[key].as_u64().unwrap_or(0);
+        summary[key] = json!(current + 1);
+    }
+    summary
+}
+
+fn selftest() -> Value {
+    let mut checks = Vec::new();
+    checks.push(selftest_entry(
+        "daemon",
+        "ok",
+        format!(
+            "version {}, pid {}, socket @{}",
+            protocol::VERSION,
+            std::process::id(),
+            protocol::SOCKET_NAME
+        ),
+    ));
+    let listening = socket_listening();
+    checks.push(selftest_entry(
+        "socket",
+        if listening { "ok" } else { "drift" },
+        format!("@{} listening={listening}", protocol::SOCKET_NAME),
+    ));
+    let mut cpu_policies = 0usize;
+    for policy in dash::CPU_POLICIES {
+        let name = format!("cpu-policy-{policy}");
+        match Cluster::read(policy) {
+            Ok(cluster) => {
+                cpu_policies += 1;
+                let (min, max) = cluster.bounds();
+                let live_min =
+                    node::read_number(&dash::policy_dir(policy).join("scaling_min_freq")).ok();
+                let live_max =
+                    node::read_number(&dash::policy_dir(policy).join("scaling_max_freq")).ok();
+                match (live_min, live_max) {
+                    (Some(low), Some(high)) if low <= high => checks.push(selftest_entry(
+                        &name,
+                        "ok",
+                        format!(
+                            "policy {policy}: {low}-{high} kHz live, {min}-{max} kHz table, {} steps",
+                            cluster.frequencies.len()
+                        ),
+                    )),
+                    (Some(low), Some(high)) => checks.push(selftest_entry(
+                        &name,
+                        "drift",
+                        format!("policy {policy}: min {low} kHz exceeds max {high} kHz"),
+                    )),
+                    (low, high) => checks.push(selftest_entry(
+                        &name,
+                        "drift",
+                        format!("policy {policy}: limits unreadable min={low:?} max={high:?}"),
+                    )),
+                }
+            }
+            Err(error) => checks.push(selftest_entry(&name, "unsupported", error)),
+        }
+    }
+    match crate::gpu::ladder_hz() {
+        Ok(ladder) => checks.push(selftest_entry(
+            "gpu",
+            "ok",
+            format!(
+                "{} operating points, top {} MHz",
+                ladder.len(),
+                ladder[0] / 1_000_000
+            ),
+        )),
+        Err(error) => checks.push(selftest_entry("gpu", "unsupported", error)),
+    }
+    match display::max_raw() {
+        Ok(max) => checks.push(selftest_entry(
+            "display",
+            "ok",
+            format!("backlight raw max {max}"),
+        )),
+        Err(error) => checks.push(selftest_entry("display", "unsupported", error)),
+    }
+    checks.push(match charging::fcc_path() {
+        Some(path) => selftest_entry("charging", "ok", path.display().to_string()),
+        None => selftest_entry("charging", "unsupported", "no charge limit node"),
+    });
+    let (charge_state, charge_detail) = if charging::charge_limit_supported() {
+        (
+            "ok",
+            format!(
+                "{} = {}",
+                charging::SOC_LIMIT_PATH,
+                charging::charge_limit().unwrap_or(0)
+            ),
+        )
+    } else {
+        ("unsupported", "no charge limit node".to_string())
+    };
+    checks.push(selftest_entry("charge-limit", charge_state, charge_detail));
+    let bypass_state = if charging::bypass_path().is_some() {
+        "ok"
+    } else {
+        "unsupported"
+    };
+    checks.push(selftest_entry(
+        "bypass",
+        bypass_state,
+        format!("bypassActive={:?}", charging::bypass_active()),
+    ));
+    match touch::rate() {
+        Some(panel) => checks.push(selftest_entry(
+            "touch",
+            "ok",
+            format!(
+                "panel {panel} Hz, output {} Hz, resamplerReady {}, physical {}, injected {}",
+                touch::effective_rate().unwrap_or(0),
+                touch_resampler::ready_hz(),
+                touch_resampler::physical_frames(),
+                touch_resampler::injected_frames(),
+            ),
+        )),
+        None => checks.push(selftest_entry("touch", "unsupported", "no touch panel")),
+    }
+    let (resampler_state, resampler_detail) =
+        if touch_resampler::ready_hz() == touch_resampler::OUTPUT_HZ {
+            (
+                "ok",
+                format!("attached at {} Hz", touch_resampler::OUTPUT_HZ),
+            )
+        } else if touch_resampler::last_error() != 0 {
+            (
+                "drift",
+                format!("attach failed with code {}", touch_resampler::last_error()),
+            )
+        } else {
+            ("idle", "not attached".to_string())
+        };
+    checks.push(selftest_entry(
+        "touch-resampler",
+        resampler_state,
+        resampler_detail,
+    ));
+    match (crate::zram::size_mb(), crate::memory::zram_algorithms()) {
+        (Ok(size), Ok((_, algorithm))) if size > 0 => checks.push(selftest_entry(
+            "zram",
+            "ok",
+            format!(
+                "{size} MB, {algorithm}, swappiness {:?}",
+                memory::swappiness().ok()
+            ),
+        )),
+        (_, Err(error)) => checks.push(selftest_entry("zram", "unsupported", error)),
+        _ => checks.push(selftest_entry(
+            "zram",
+            "unsupported",
+            "zram0 has no disk size",
+        )),
+    }
+    checks.push(selftest_entry(
+        "memory-dvfs",
+        if memory::dvfs_steps().is_ok() {
+            "ok"
+        } else {
+            "unsupported"
+        },
+        format!("{:?}", memory::dvfs_range().ok()),
+    ));
+    let (thermal_guard, thermal_limited) = {
+        let state = service();
+        (state.thermal_guard, state.thermal_limited)
+    };
+    checks.push(selftest_entry(
+        "thermal-guard",
+        if crate::thermal_guard::supported() {
+            "ok"
+        } else {
+            "unsupported"
+        },
+        format!(
+            "ceiling {thermal_guard:?}, limited {thermal_limited}, hottest {:?} C, {:?} = {:?}",
+            diagnostics::hottest_celsius(),
+            dash::THERMAL_CPU_LIMITS,
+            crate::thermal_guard::live()
+        ),
+    ));
+    checks.push(match crate::system_colors::status() {
+        Ok(status) => selftest_entry(
+            "system-colors",
+            "ok",
+            format!("supported={}", status["supported"]),
+        ),
+        Err(error) => selftest_entry("system-colors", "drift", error),
+    });
+    checks.push(match crate::resolution::status() {
+        Value::Object(_) => selftest_entry(
+            "resolution",
+            "ok",
+            format!("refresh {:?} Hz", crate::resolution::preferred_refresh()),
+        ),
+        other => selftest_entry("resolution", "drift", other.to_string()),
+    });
+    let config = match store::load() {
+        Ok(config) => {
+            let detail = format!(
+                "{} profiles, {} presets",
+                config.profiles.len(),
+                config.presets.len()
+            );
+            checks.push(selftest_entry("per-app", "ok", detail));
+            Some(config)
+        }
+        Err(error) => {
+            checks.push(selftest_entry("per-app", "drift", error));
+            None
+        }
+    };
+    let _ = config;
+    checks.push(selftest_entry(
+        "fpsgo",
+        if Path::new(dash::FPSGO_ENABLE).exists() {
+            "ok"
+        } else {
+            "unsupported"
+        },
+        format!(
+            "enabled={:?}",
+            node::read_number(Path::new(dash::FPSGO_ENABLE)).ok()
+        ),
+    ));
+    let summary = selftest_summary(&checks);
+    diagnostics::record(
+        diagnostics::AREA_CONTROL,
+        if summary["drift"].as_u64().unwrap_or(0) == 0 {
+            "info"
+        } else {
+            "warn"
+        },
+        "selftest",
+        &summary.to_string(),
+    );
+    json!({
+        "device": "dash",
+        "gpuLadderSteps": crate::gpu::ladder_hz().map(|ladder| ladder.len()).unwrap_or(0),
+        "cpuPolicies": cpu_policies,
+        "backlightMaxRaw": display::max_raw().ok(),
+        "checks": checks,
+        "summary": summary,
+    })
 }
 
 fn action(name: &str) -> Result<Value, String> {
@@ -1378,12 +2016,7 @@ fn action(name: &str) -> Result<Value, String> {
             let errors = service.release_all(None);
             Ok(json!({"released": true, "errors": errors}))
         }
-        "selftest" => Ok(json!({
-            "device": "dash",
-            "gpuLadderSteps": crate::gpu::ladder_hz()?.len(),
-            "cpuPolicies": dash::CPU_POLICIES.len(),
-            "backlightMaxRaw": display::max_raw()?,
-        })),
+        "selftest" => Ok(selftest()),
         "diagnostics.clear" => {
             diagnostics::clear();
             Ok(json!({"cleared": true}))
@@ -1420,6 +2053,76 @@ fn action(name: &str) -> Result<Value, String> {
             let removed = service.clear_profile(argument)?;
             Ok(json!({"package": argument, "removed": removed}))
         }
+        "release" => {
+            let control = Control::from_name(argument)
+                .ok_or_else(|| format!("unknown control {argument}"))?;
+            let mut service = service();
+            let was_app = service
+                .owned
+                .get(&control)
+                .is_some_and(|entry| entry.owner == Owner::App);
+            service.release_control(control)?;
+            // Releasing the active profile's last control ends the profile.
+            if was_app
+                && !service
+                    .owned
+                    .values()
+                    .any(|entry| entry.owner == Owner::App)
+            {
+                service.active_app = None;
+                service.persist();
+            }
+            Ok(json!({
+                "control": argument,
+                "released": true,
+                "activeApp": service.active_app,
+                "owned": service.owned_names(),
+            }))
+        }
+        "preset.save" => {
+            let (name, payload) = argument
+                .split_once(' ')
+                .ok_or_else(|| "preset.save needs a name and a profile".to_string())?;
+            let name = name.trim();
+            if name.is_empty() || name.len() > 64 || name.contains(char::is_whitespace) {
+                return Err("preset name must be 1..=64 characters with no spaces".into());
+            }
+            let profile = Profile::parse(
+                &serde_json::from_str(payload).map_err(|error| format!("preset.save: {error}"))?,
+            )?;
+            let mut config = store::load()?;
+            config.presets.insert(name.to_string(), profile.clone());
+            store::save(&config)?;
+            Ok(json!({"name": name, "profile": profile}))
+        }
+        "preset.delete" => {
+            if argument.is_empty() {
+                return Err("preset.delete needs a name".into());
+            }
+            let mut config = store::load()?;
+            let removed = config.presets.remove(argument).is_some();
+            store::save(&config)?;
+            Ok(json!({"name": argument, "removed": removed}))
+        }
+        "preset.apply" => {
+            if argument.is_empty() {
+                return Err("preset.apply needs a name".into());
+            }
+            let config = store::load()?;
+            let profile = config
+                .presets
+                .get(argument)
+                .cloned()
+                .ok_or_else(|| format!("unknown preset {argument}"))?;
+            let mut service = service();
+            service.apply_preset(&profile)?;
+            Ok(json!({"name": argument, "profile": profile}))
+        }
+        "preset.release" => {
+            let mut service = service();
+            let errors = service.release_all(Some(Owner::Global));
+            Ok(json!({"released": true, "errors": errors}))
+        }
         other => Err(format!("unknown action {other}")),
     }
 }
@@ -1445,6 +2148,7 @@ mod tests {
         assert_eq!(control_bit(&Control::UfsScheduler), 1 << 10);
         assert_eq!(control_bit(&Control::Brightness), 1 << 11);
         assert_eq!(control_bit(&Control::Swappiness), 1 << 12);
+        assert_eq!(control_bit(&Control::Fpsgo), 1 << 27);
     }
 
     #[test]
@@ -1483,11 +2187,98 @@ mod tests {
                 },
             )]),
             active_app: None,
+            ..Service::default()
         };
         assert_eq!(service.owned_mask(), control_bit(&Control::GpuGovernor));
         assert_eq!(service.owned_names(), vec!["gpuGovernor"]);
         assert!(!global_write_allowed(&service.owned_names(), "gpuGovernor"));
         assert!(global_write_allowed(&service.owned_names(), "ufsScheduler"));
+    }
+
+    #[test]
+    fn the_charge_limit_is_validated_and_fits_target_numbers() {
+        assert!(validate_control(&Control::ChargeLimit, &Target::ChargeLimit(80)).is_ok());
+        assert!(validate_control(&Control::ChargeLimit, &Target::ChargeLimit(0)).is_ok());
+        let refused =
+            validate_control(&Control::ChargeLimit, &Target::ChargeLimit(49)).unwrap_err();
+        assert!(refused.contains("charge limit"), "{refused}");
+        assert!(validate_control(&Control::ChargeLimit, &Target::Touch(240)).is_err());
+        assert_eq!(control_bit(&Control::ChargeLimit), 1 << 28);
+        assert_eq!(Target::ChargeLimit(85).json(), json!({"limit": 85}));
+    }
+
+    #[test]
+    fn the_selftest_summary_counts_every_state() {
+        let checks = vec![
+            selftest_entry("a", "ok", "fine"),
+            selftest_entry("b", "ok", "fine"),
+            selftest_entry("c", "drift", "moved"),
+            selftest_entry("d", "unsupported", "no node"),
+            selftest_entry("e", "idle", "waiting"),
+            selftest_entry("f", "weird", "?"),
+        ];
+        let summary = selftest_summary(&checks);
+        assert_eq!(summary["ok"], 2);
+        assert_eq!(summary["drift"], 1);
+        assert_eq!(summary["unsupported"], 1);
+        assert_eq!(summary["idle"], 1);
+        assert_eq!(summary["other"], 1);
+    }
+
+    #[test]
+    fn the_selftest_is_a_read_only_report_of_every_subsystem() {
+        // Locks the shared service state; a nested lock would hang here.
+        let report = selftest();
+        assert_eq!(report["device"], "dash");
+        assert!(report["gpuLadderSteps"].as_u64().is_some());
+        assert!(report["cpuPolicies"].as_u64().is_some());
+        let checks = report["checks"].as_array().unwrap();
+        let names: Vec<&str> = checks
+            .iter()
+            .map(|check| check["name"].as_str().unwrap())
+            .collect();
+        for expected in [
+            "daemon",
+            "socket",
+            "gpu",
+            "display",
+            "charging",
+            "charge-limit",
+            "bypass",
+            "touch",
+            "touch-resampler",
+            "zram",
+            "memory-dvfs",
+            "thermal-guard",
+            "system-colors",
+            "resolution",
+            "per-app",
+            "fpsgo",
+        ] {
+            assert!(names.contains(&expected), "missing {expected} in {names:?}");
+        }
+        for check in checks {
+            assert!(check["state"].is_string());
+            assert!(check["detail"].is_string());
+        }
+        let summary = report["summary"].as_object().unwrap();
+        let total: u64 = summary.values().map(|v| v.as_u64().unwrap()).sum();
+        assert_eq!(total as usize, checks.len());
+    }
+
+    #[test]
+    fn the_selftest_reports_entries_and_a_summary() {
+        let checks = vec![
+            selftest_entry("daemon", "ok", "fine"),
+            selftest_entry("bypass", "unsupported", "no bypass node"),
+        ];
+        assert_eq!(checks[0]["name"], "daemon");
+        assert_eq!(checks[0]["state"], "ok");
+        assert_eq!(checks[0]["detail"], "fine");
+        let summary = selftest_summary(&checks);
+        assert_eq!(summary["ok"], 1);
+        assert_eq!(summary["unsupported"], 1);
+        assert_eq!(summary["drift"], 0);
     }
 
     #[test]
@@ -1562,6 +2353,75 @@ mod tests {
     }
 
     #[test]
+    fn a_preset_is_saved_listed_applied_and_deleted() {
+        let (_guard, dir) = test_state_dir("presets");
+        let saved = handle(
+            r#"ACTION preset.save game {"enabled":true,"gpu":2,"memory_dvfs":[754000000,9594000000]}"#,
+        );
+        assert!(saved.starts_with("OK "), "{saved}");
+        let listed = handle("GET app.profiles");
+        assert!(listed.contains(r#""presets""#), "{listed}");
+        assert!(listed.contains(r#""game""#), "{listed}");
+
+        let bad = handle(r#"ACTION preset.save bad {"enabled":true,"brightness":0}"#);
+        assert!(bad.starts_with("ERR "), "{bad}");
+        assert!(!store::load().unwrap().presets.contains_key("bad"));
+
+        let missing = handle("ACTION preset.apply nope");
+        assert!(missing.starts_with("ERR unknown preset"), "{missing}");
+
+        // Applying needs the real hardware nodes, so only the preset lookup
+        // is exercised here; deletion must be idempotent.
+        let deleted = handle("ACTION preset.delete game");
+        assert!(deleted.contains(r#""removed":true"#), "{deleted}");
+        let deleted_again = handle("ACTION preset.delete game");
+        assert!(
+            deleted_again.contains(r#""removed":false"#),
+            "{deleted_again}"
+        );
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn a_failed_preset_releases_only_the_controls_it_took() {
+        let (_guard, dir) = test_state_dir("preset-rollback");
+        let mut service = Service {
+            owned: BTreeMap::from([(
+                Control::Brightness,
+                Owned {
+                    owner: Owner::Global,
+                    original: Original::Text("128".into()),
+                    applied: Target::Brightness(200),
+                },
+            )]),
+            active_app: None,
+            ..Service::default()
+        };
+        // The first control is taken by the preset (swappiness reads a real
+        // node on this host, so it fails or succeeds); the second control
+        // (brightness 0) fails validation before any write.
+        let profile = Profile::parse(&serde_json::json!({
+            "enabled": true,
+            "brightness": 0,
+        }))
+        .unwrap_or_else(|_| {
+            // Invalid profiles never reach apply_preset in the protocol, but
+            // the function itself must refuse them without touching hardware.
+            Profile {
+                enabled: true,
+                brightness: Some(0),
+                ..Default::default()
+            }
+        });
+        assert!(service.apply_preset(&profile).is_err());
+        assert_eq!(
+            service.owned[&Control::Brightness].applied,
+            Target::Brightness(200)
+        );
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
     fn an_active_profile_owns_only_its_controls() {
         let mut service = Service {
             owned: BTreeMap::from([
@@ -1583,6 +2443,7 @@ mod tests {
                 ),
             ]),
             active_app: Some("com.game".into()),
+            ..Service::default()
         };
         assert!(
             service
@@ -1604,5 +2465,185 @@ mod tests {
         assert!(!global_write_allowed(&names, "swappiness"));
         assert!(!global_write_allowed(&names, "brightness"));
         assert!(global_write_allowed(&names, "gpu"));
+    }
+
+    #[test]
+    fn releasing_the_last_app_control_ends_the_active_profile() {
+        let (_guard, dir) = test_state_dir("release-active");
+        *service() = Service {
+            owned: BTreeMap::from([(
+                Control::Fpsgo,
+                Owned {
+                    owner: Owner::App,
+                    original: Original::Text("1".into()),
+                    applied: Target::Fpsgo(false),
+                },
+            )]),
+            active_app: Some("com.game".into()),
+            ..Service::default()
+        };
+        // The hardware node does not exist on the host, so the release is
+        // allowed to fail; the active profile must stay until it succeeds.
+        let answer = handle("ACTION release fpsgo");
+        if answer.starts_with("OK ") {
+            assert!(answer.contains(r#""activeApp":null"#), "{answer}");
+        } else {
+            assert!(service().active_app.is_some());
+        }
+        *service() = Service::default();
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn releasing_the_app_owner_forgets_the_active_profile_on_disk() {
+        let (_guard, dir) = test_state_dir("release-persist");
+        crate::state::save(&crate::state::State {
+            entries: Vec::new(),
+            active_app: Some("com.game".into()),
+        })
+        .unwrap();
+        *service() = Service {
+            active_app: Some("com.game".into()),
+            ..Service::default()
+        };
+        let errors = service().release_all(Some(Owner::App));
+        assert!(errors.is_empty(), "{errors:?}");
+        assert!(service().active_app.is_none());
+        assert_eq!(crate::state::load().unwrap().active_app, None);
+        *service() = Service::default();
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn the_thermal_guard_limits_at_the_ceiling_with_hysteresis() {
+        use ThermalDecision::*;
+        assert_eq!(thermal_decision(50, Some(60), false), Limit);
+        assert_eq!(thermal_decision(50, Some(50), false), Limit);
+        assert_eq!(thermal_decision(50, Some(49), false), Hold);
+        assert_eq!(thermal_decision(50, Some(48), true), Hold);
+        assert_eq!(thermal_decision(50, Some(47), true), Clear);
+        assert_eq!(thermal_decision(50, None, false), Hold);
+        assert_eq!(thermal_decision(50, None, true), Clear);
+        assert_eq!(thermal_decision(0, Some(99), false), Hold);
+        assert_eq!(thermal_decision(0, Some(99), true), Clear);
+        // Boundary values are accepted.
+        assert_eq!(thermal_decision(35, Some(35), false), Limit);
+        assert_eq!(thermal_decision(60, Some(60), false), Limit);
+    }
+
+    #[test]
+    fn the_guard_never_raises_a_cluster_above_an_owned_cpu_range() {
+        let service = Service {
+            owned: BTreeMap::from([
+                (
+                    Control::CpuRange(7),
+                    Owned {
+                        owner: Owner::Global,
+                        original: Original::Text("798000 2400000".into()),
+                        applied: Target::CpuRange {
+                            policy: 7,
+                            min_khz: 798_000,
+                            max_khz: 2_400_000,
+                        },
+                    },
+                ),
+                (
+                    Control::CpuRange(0),
+                    Owned {
+                        owner: Owner::Global,
+                        original: Original::Text("339000 2400000".into()),
+                        applied: Target::CpuRange {
+                            policy: 0,
+                            min_khz: 339_000,
+                            max_khz: 2_000_000,
+                        },
+                    },
+                ),
+            ]),
+            ..Service::default()
+        };
+        let ceilings = service.cpu_range_ceilings();
+        assert_eq!(ceilings, vec![(0, 2_000_000), (7, 2_400_000)]);
+        // A non-range control is not a ceiling.
+        let mut other = service;
+        other.owned.insert(
+            Control::Swappiness,
+            Owned {
+                owner: Owner::Global,
+                original: Original::Text("100".into()),
+                applied: Target::Swappiness(60),
+            },
+        );
+        assert_eq!(other.cpu_range_ceilings(), ceilings);
+    }
+
+    #[test]
+    fn the_thermal_guard_ceiling_is_validated() {
+        let mut service = Service::default();
+        let too_low = service.set_thermal_guard(34).unwrap_err();
+        assert!(too_low.contains("thermal guard"), "{too_low}");
+        let too_high = service.set_thermal_guard(61).unwrap_err();
+        assert!(too_high.contains("thermal guard"), "{too_high}");
+        let negative = service.set_thermal_guard(-5).unwrap_err();
+        assert!(negative.contains("thermal guard"), "{negative}");
+        assert_eq!(service.thermal_guard, THERMAL_GUARD_OFF);
+        assert!(!service.thermal_limited);
+    }
+
+    #[test]
+    fn a_profiles_document_is_imported_from_json_or_base64() {
+        let (_guard, dir) = test_state_dir("import");
+        let raw = r#"{"profiles":{"com.game":{"enabled":true,"gpu":2,"fpsgo":false}},"presets":{"cool":{"enabled":true,"thermal":1}}}"#;
+        let rejected = handle(&format!("SET app.profiles.import {raw}"));
+        assert!(rejected.starts_with("ERR "), "{rejected}");
+        assert!(store::load().unwrap().profiles.is_empty());
+
+        let good = r#"{"profiles":{"com.game":{"enabled":true,"gpu":2,"fpsgo":false}},"presets":{"cool":{"enabled":true,"swappiness":40}}}"#;
+        let imported = handle(&format!("SET app.profiles.import {good}"));
+        assert!(imported.starts_with("OK "), "{imported}");
+        assert!(imported.contains(r#""profiles":1"#), "{imported}");
+        assert!(imported.contains(r#""presets":1"#), "{imported}");
+        let config = store::load().unwrap();
+        assert_eq!(config.profiles["com.game"].gpu, Some(2));
+        assert_eq!(config.profiles["com.game"].fpsgo, Some(false));
+        assert_eq!(config.presets["cool"].swappiness, Some(40));
+
+        // The same document travels base64-encoded (line protocol has no raw
+        // newlines).
+        let encoded = "base64:eyJwcm9maWxlcyI6eyJjb20ub3RoZXIiOnsiZW5hYmxlZCI6dHJ1ZSwic3dhcHBpbmVzcyI6MjB9fX0=";
+        let decoded = handle(&format!("SET app.profiles.import {encoded}"));
+        assert!(decoded.starts_with("OK "), "{decoded}");
+        assert_eq!(
+            store::load().unwrap().profiles["com.other"].swappiness,
+            Some(20)
+        );
+
+        let bad_base64 = handle("SET app.profiles.import base64:abc");
+        assert!(bad_base64.starts_with("ERR "), "{bad_base64}");
+        let not_json = handle("SET app.profiles.import nope");
+        assert!(not_json.starts_with("ERR "), "{not_json}");
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn fpsgo_is_refused_for_a_global_write_while_a_profile_owns_it() {
+        let mut service = Service {
+            owned: BTreeMap::from([(
+                Control::Fpsgo,
+                Owned {
+                    owner: Owner::App,
+                    original: Original::Text("1".into()),
+                    applied: Target::Fpsgo(false),
+                },
+            )]),
+            active_app: Some("com.game".into()),
+            ..Service::default()
+        };
+        assert!(
+            service
+                .apply_global(Control::Fpsgo, Target::Fpsgo(true))
+                .unwrap_err()
+                .contains("owned")
+        );
     }
 }

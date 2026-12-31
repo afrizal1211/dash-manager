@@ -4,6 +4,7 @@ library;
 import 'package:flutter/material.dart';
 
 import '../ui.dart';
+import 'daemon_screen.dart';
 import 'diagnostics_screen.dart';
 import 'display_studio_screen.dart';
 import 'resolution_screen.dart';
@@ -70,6 +71,30 @@ class OverviewScreen extends StatelessWidget {
                 ],
               ),
             ),
+            if (controller.ownedEntries.isNotEmpty) ...[
+              const SizedBox(height: 12),
+              SurfaceCard(
+                title: 'Owned controls',
+                subtitle: 'Tap the remove icon to release one control',
+                child: Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
+                  children: [
+                    for (final entry in controller.ownedEntries)
+                      InputChip(
+                        label: Text('${entry['control']} (${entry['owner']})'),
+                        deleteButtonTooltipMessage:
+                            'Release ${entry['control']}',
+                        onDeleted: controller.busy
+                            ? null
+                            : () => controller.releaseControl(
+                                entry['control'].toString(),
+                              ),
+                      ),
+                  ],
+                ),
+              ),
+            ],
             const SizedBox(height: 12),
             SurfaceCard(
               title: 'Live state',
@@ -107,6 +132,35 @@ class OverviewScreen extends StatelessWidget {
                     unit: 'GiB',
                   ),
                   MetricTile(label: 'ZRAM algorithm', value: algorithm),
+                  MetricTile(
+                    label: 'Touch',
+                    value: '${controller.touchDetail['rate'] ?? '-'}',
+                    unit: 'Hz',
+                  ),
+                  MetricTile(
+                    label: 'Charge limit',
+                    value:
+                        controller.chargeLimit == null ||
+                            controller.chargeLimit == 0
+                        ? 'Off'
+                        : '${controller.chargeLimit}',
+                    unit:
+                        controller.chargeLimit == null ||
+                            controller.chargeLimit == 0
+                        ? null
+                        : '%',
+                  ),
+                  MetricTile(
+                    label: 'Thermal guard',
+                    value: controller.thermalGuardC == 0
+                        ? 'Off'
+                        : '${controller.thermalGuardC}',
+                    unit: controller.thermalGuardC == 0 ? null : '°C',
+                  ),
+                  MetricTile(
+                    label: 'Daemon version',
+                    value: controller.daemonVersion ?? '-',
+                  ),
                 ],
               ),
             ),
@@ -150,8 +204,14 @@ class OverviewScreen extends StatelessWidget {
                     (
                       Icons.monitor_heart_outlined,
                       'Diagnostics',
-                      'Health and daemon log',
+                      'Health, self-test and daemon log',
                       const DiagnosticsScreen(),
+                    ),
+                    (
+                      Icons.dns_outlined,
+                      'Daemon',
+                      'Version, self-test and controls',
+                      const DaemonScreen(),
                     ),
                   ])
                     ListTile(

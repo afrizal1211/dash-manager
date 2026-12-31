@@ -36,7 +36,11 @@ class PerformanceScreen extends StatelessWidget {
                   ButtonSegment(value: 2, label: Text('Max')),
                   ButtonSegment(value: 3, label: Text('Save')),
                 ],
-                selected: const <int>{},
+                selected: {
+                  if (controller.applied('gpu')['profile']
+                      case final num profile)
+                    profile.toInt(),
+                },
                 onSelectionChanged: controller.busy
                     ? null
                     : (selection) => controller.setGpuProfile(selection.first),
@@ -91,13 +95,55 @@ class PerformanceScreen extends StatelessWidget {
             _MemoryDvfsCard(controller: controller),
             const SizedBox(height: 12),
             SurfaceCard(
+              title: 'Thermal guard',
+              subtitle: controller.thermalLimited
+                  ? 'CPU capped: device is at or above the ceiling'
+                  : 'Caps CPU frequency above a temperature ceiling',
+              trailing: OwnedBadge(owned: controller.thermalLimited),
+              child: Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                children: [
+                  for (final (celsius, label) in [
+                    (0, 'Off'),
+                    (45, '45 °C'),
+                    (50, '50 °C'),
+                    (55, '55 °C'),
+                    (60, '60 °C'),
+                  ])
+                    ChoiceChip(
+                      label: Text(label),
+                      selected: controller.thermalGuardC == celsius,
+                      onSelected: controller.busy
+                          ? null
+                          : (_) => controller.setThermalGuard(celsius),
+                    ),
+                ],
+              ),
+            ),
+            const SizedBox(height: 12),
+            SurfaceCard(
               title: 'MediaTek FPSGO',
               subtitle: 'Frame-aware scheduler',
-              trailing: Switch(
-                value: controller.fpsgo == 1,
-                onChanged: controller.busy
-                    ? null
-                    : (enabled) => controller.setFpsgo(enabled),
+              trailing: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  OwnedBadge(owned: controller.owns('fpsgo')),
+                  const SizedBox(width: 8),
+                  Switch(
+                    value: controller.fpsgo == 1,
+                    onChanged: controller.busy
+                        ? null
+                        : (enabled) => controller.setFpsgo(enabled),
+                  ),
+                  IconButton(
+                    tooltip: 'Release fpsgo',
+                    onPressed: controller.busy || !controller.owns('fpsgo')
+                        ? null
+                        : () => controller.releaseControl('fpsgo'),
+                    icon: const Icon(Icons.restore, size: 18),
+                  ),
+                ],
               ),
               child: Text(
                 controller.fpsgo == null
