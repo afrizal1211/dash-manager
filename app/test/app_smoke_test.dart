@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:dash_manager/main.dart';
@@ -696,6 +697,97 @@ void main() {
     );
     controller.dispose();
   });
+
+  testWidgets(
+    'app picker shows loading errors empty and filtered states without writes',
+    (tester) async {
+      await tester.binding.setSurfaceSize(const Size(800, 1800));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+      const apps = MethodChannel('dash_manager/apps');
+      final pending = Completer<List<Map<String, String>>>();
+      var lists = 0;
+      tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(apps, (
+        call,
+      ) async {
+        if (call.method == 'list') {
+          lists++;
+          if (lists == 1) return pending.future;
+          if (lists == 2) return <Map<String, String>>[];
+          return [
+            {'package': 'com.game', 'label': 'Game name'},
+          ];
+        }
+        return null;
+      });
+      addTearDown(
+        () => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+          apps,
+          null,
+        ),
+      );
+      final sent = <String>[];
+      mockDaemon(sent: sent);
+      final controller = makeController();
+      await pumpApp(tester, controller);
+      await tester.tap(find.text('Per-App'));
+      await tester.pumpAndSettle();
+      await tester.ensureVisible(find.text('Add'));
+      await tester.tap(find.text('Add'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Choose installed app'));
+      await tester.pump();
+      expect(find.text('Loading apps…'), findsOneWidget);
+      expect(
+        tester
+            .widget<TextButton>(
+              find.widgetWithText(TextButton, 'Loading apps…'),
+            )
+            .onPressed,
+        isNull,
+      );
+      pending.completeError(PlatformException(code: 'denied'));
+      await tester.pumpAndSettle();
+      expect(
+        find.text('Installed apps unavailable. Try again.'),
+        findsOneWidget,
+      );
+      await tester.tap(find.text('Choose installed app'));
+      await tester.pumpAndSettle();
+      expect(find.text('No installed apps available'), findsOneWidget);
+      expect(find.text('Installed apps unavailable. Try again.'), findsNothing);
+      await tester.tap(find.byIcon(Icons.arrow_back));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Choose installed app'));
+      await tester.pumpAndSettle();
+      await tester.enterText(find.byType(TextField).last, 'no-match');
+      await tester.pumpAndSettle();
+      expect(find.text('No matching apps'), findsOneWidget);
+      await tester.enterText(find.byType(TextField).last, 'GAME NAME');
+      await tester.pumpAndSettle();
+      expect(find.widgetWithText(ListTile, 'Game name'), findsOneWidget);
+      await tester.tap(find.widgetWithText(ListTile, 'Game name'));
+      await tester.pumpAndSettle();
+      expect(
+        tester
+            .widget<TextField>(find.widgetWithText(TextField, 'Package'))
+            .controller!
+            .text,
+        'com.game',
+      );
+      await tester.tap(find.text('Cancel'));
+      await tester.pumpAndSettle();
+      expect(
+        sent.where(
+          (line) =>
+              line.startsWith('SET ') ||
+              line.startsWith('ACTION app.foreground'),
+        ),
+        isEmpty,
+      );
+      expect(tester.takeException(), isNull);
+      controller.dispose();
+    },
+  );
 
   testWidgets('profile search and sort preserve state without kernel writes', (
     tester,

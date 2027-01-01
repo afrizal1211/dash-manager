@@ -91,6 +91,10 @@ range controls; unsupported saved ranges must be corrected or disabled.
 Search profiles by package name and sort by package or enabled state. Duplicate
 opens a draft for another app; saving a new profile cannot overwrite an existing
 package. Profile actions wrap on narrow screens.
+Profile cards, foreground context, the editor, and the installed-app picker
+resolve application names and icons. Icons load per visible package; unavailable
+apps retain their package name and a generic icon. The picker shows loading,
+empty, no-match, and access-error states.
 
 The UI redesign is in progress. See the [implementation milestones](docs/ui-redesign-roadmap.md)
 and [repository audit](docs/ui-redesign-m1-2027-01-02.md) for scope and verification gates.

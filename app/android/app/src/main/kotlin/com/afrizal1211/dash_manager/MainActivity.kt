@@ -9,8 +9,10 @@ import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.EventChannel
 import io.flutter.plugin.common.MethodChannel
+import java.util.concurrent.Executors
 
 class MainActivity : FlutterActivity() {
+    private val appsWorker = Executors.newSingleThreadExecutor()
     private var foregroundSink: EventChannel.EventSink? = null
   private val prefs by lazy { getSharedPreferences("dash_manager", MODE_PRIVATE) }
     private val foregroundListener: (String) -> Unit = { packageName ->
@@ -70,7 +72,27 @@ class MainActivity : FlutterActivity() {
         MethodChannel(messenger, "dash_manager/apps")
             .setMethodCallHandler { call, result ->
                 when (call.method) {
-                    "list" -> result.success(AppsChannel.list(this))
+                    "list", "identity" -> {
+                        val packageName = call.argument<String>("package")
+                        if (call.method == "identity" && packageName.isNullOrBlank()) {
+                            result.error("bad-argument", "identity needs a package", null)
+                        } else {
+                            appsWorker.execute {
+                                try {
+                                    val value = if (call.method == "list") {
+                                        AppsChannel.list(this)
+                                    } else {
+                                        AppsChannel.identity(this, packageName!!)
+                                    }
+                                    runOnUiThread { result.success(value) }
+                                } catch (error: Exception) {
+                                    runOnUiThread {
+                                        result.error("apps-unavailable", error.message, null)
+                                    }
+                                }
+                            }
+                        }
+                    }
                     "detectionStatus" -> {
                         val manager = getSystemService(AccessibilityManager::class.java)
                         val target = ComponentName(this, ForegroundDetectorService::class.java)
@@ -144,6 +166,7 @@ class MainActivity : FlutterActivity() {
     }
 
     override fun onDestroy() {
+        appsWorker.shutdown()
         ForegroundDetectorService.listener = null
         foregroundSink = null
         super.onDestroy()

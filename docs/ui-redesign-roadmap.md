@@ -236,3 +236,39 @@ actual import and automatic game activation remain pending. The import round
 trips above use Flutter transport mocks and the separate Rust storage test;
 they do not establish end-to-end device import behavior. M4–M7 gates remain
 unchanged.
+
+### M3 application identity and picker states — 2027-01-02
+
+Profile cards, foreground context, the editor, and installed-app search now
+resolve application labels and icons through the existing Android apps channel.
+Package names remain visible on profile cards and in search results. Missing
+packages or platform access failures retain a package-name/generic-icon fallback.
+Identity requests are retained across widget rebuilds and discard stale results
+when the package changes. Icons are rendered at 96 pixels and requested per
+visible package; installed-app enumeration and icon work run on one background
+worker instead of the Android UI thread.
+
+The picker disables repeated opening while loading and distinguishes empty
+application lists, unmatched searches, and platform errors. A failed load can
+be retried. Selecting an app updates the local editor draft; Cancel leaves
+stored profiles untouched.
+
+Verification: all 88 Flutter tests pass. The final picker retry change also
+passes its targeted regression. Coverage includes label/icon resolution,
+retained requests, package changes, stale replies, missing/denied/platform
+fallbacks, loading, retry, empty results, name search, selection, and cancel
+without profile or foreground writes. Static analysis and formatting pass.
+The ARM64 release builds in 43.9 seconds under the existing 5 GB memory limit
+and 200% CPU quota and installs on MT6991.
+
+Device inspection confirms names and icons for both saved games, foreground
+Dash Manager identity, editor identity, and searching Wuthering Waves by name.
+Selecting the result fills the draft package; canceling preserves the stored
+profile file hash. No matching app crash appears in the inspected crash-buffer
+tail. Evidence: [profile identities](verification-2027-01-02/profile-identities.jpg)
+and [application picker](verification-2027-01-02/app-picker.jpg).
+
+This supersedes the richer-application-identity item above. M3 remains in
+progress: capability-based preset previews, other capability-dependent controls,
+and actual device import and automatic game activation verification remain
+pending. This check does not establish battery overhead or complete M7.

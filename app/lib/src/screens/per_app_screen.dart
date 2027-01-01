@@ -8,32 +8,27 @@ import 'package:flutter/services.dart';
 
 import '../controller.dart';
 import '../ui.dart';
+import 'app_identity.dart';
 import 'foreground_access_card.dart';
 import 'tuning_screen.dart';
 import 'touch_screen.dart';
 
 const _appsChannel = MethodChannel('dash_manager/apps');
 
-/// Read installed packages from Android, or an empty list on other platforms.
+/// Read installed packages from Android. Failures are presented by the picker.
 Future<List<AppInfo>> installedApps() async {
-  try {
-    final raw = await _appsChannel.invokeListMethod<Map<dynamic, dynamic>>(
-      'list',
-    );
-    return (raw ?? const [])
-        .map(
-          (entry) => AppInfo(
-            package: entry['package'] as String? ?? '',
-            label: entry['label'] as String? ?? '',
-          ),
-        )
-        .where((app) => app.package.isNotEmpty)
-        .toList();
-  } on PlatformException {
-    return const [];
-  } on MissingPluginException {
-    return const [];
-  }
+  final raw = await _appsChannel.invokeListMethod<Map<dynamic, dynamic>>(
+    'list',
+  );
+  return (raw ?? const [])
+      .map(
+        (entry) => AppInfo(
+          package: entry['package'] as String? ?? '',
+          label: entry['label'] as String? ?? '',
+        ),
+      )
+      .where((app) => app.package.isNotEmpty)
+      .toList();
 }
 
 @immutable
@@ -100,15 +95,22 @@ class _PerAppScreenState extends State<PerAppScreen> {
             child: Row(
               children: [
                 Expanded(
-                  child: Text(
-                    controller.foregroundPackage ?? 'No app detected yet',
-                    style: TextStyle(
-                      color: controller.foregroundPackage == null
-                          ? palette.muted
-                          : palette.text,
-                      fontWeight: FontWeight.w600,
-                    ),
-                  ),
+                  child: controller.foregroundPackage == null
+                      ? Text(
+                          'No app detected yet',
+                          style: TextStyle(color: palette.muted),
+                        )
+                      : AppIdentity(
+                          package: controller.foregroundPackage!,
+                          builder: (context, label, icon) => ListTile(
+                            contentPadding: EdgeInsets.zero,
+                            leading: icon,
+                            title: Text(label),
+                            subtitle: label == controller.foregroundPackage
+                                ? null
+                                : Text(controller.foregroundPackage!),
+                          ),
+                        ),
                 ),
                 TextButton.icon(
                   onPressed: controller.busy || controller.activeApp == null
@@ -417,55 +419,61 @@ class _ProfileTile extends StatelessWidget {
   Widget build(BuildContext context) {
     final palette = DashPalette.of(context);
     final controls = _controlSummary(data);
-    return SurfaceCard(
-      title: package,
-      subtitle: controls.isEmpty ? 'No controls set' : controls.join(' · '),
-      leading: const Icon(Icons.apps_outlined),
-      trailing: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          if (active)
-            StatusPill(
-              label: 'ACTIVE',
-              icon: Icons.play_arrow_outlined,
-              color: palette.accent,
+    return AppIdentity(
+      package: package,
+      builder: (context, label, icon) => SurfaceCard(
+        title: label,
+        subtitle: [
+          if (label != package) package,
+          controls.isEmpty ? 'No controls set' : controls.join(' · '),
+        ].join('\n'),
+        leading: icon,
+        trailing: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            if (active)
+              StatusPill(
+                label: 'ACTIVE',
+                icon: Icons.play_arrow_outlined,
+                color: palette.accent,
+              ),
+            const SizedBox(width: 8),
+            Switch(value: data.enabled, onChanged: busy ? null : onToggle),
+          ],
+        ),
+        child: Wrap(
+          spacing: 8,
+          runSpacing: 8,
+          crossAxisAlignment: WrapCrossAlignment.center,
+          children: [
+            if (!active)
+              FilledButton.tonalIcon(
+                onPressed: busy ? null : onApply,
+                icon: const Icon(Icons.play_arrow_outlined, size: 18),
+                label: const Text('Apply now'),
+              )
+            else
+              Text(
+                'Controls are applied to this app',
+                style: TextStyle(color: palette.muted, fontSize: 12),
+              ),
+            TextButton.icon(
+              onPressed: busy ? null : onEdit,
+              icon: const Icon(Icons.edit_outlined, size: 18),
+              label: const Text('Edit'),
             ),
-          const SizedBox(width: 8),
-          Switch(value: data.enabled, onChanged: busy ? null : onToggle),
-        ],
-      ),
-      child: Wrap(
-        spacing: 8,
-        runSpacing: 8,
-        crossAxisAlignment: WrapCrossAlignment.center,
-        children: [
-          if (!active)
-            FilledButton.tonalIcon(
-              onPressed: busy ? null : onApply,
-              icon: const Icon(Icons.play_arrow_outlined, size: 18),
-              label: const Text('Apply now'),
-            )
-          else
-            Text(
-              'Controls are applied to this app',
-              style: TextStyle(color: palette.muted, fontSize: 12),
+            IconButton.filledTonal(
+              tooltip: 'Duplicate profile',
+              onPressed: busy ? null : onDuplicate,
+              icon: const Icon(Icons.copy_outlined),
             ),
-          TextButton.icon(
-            onPressed: busy ? null : onEdit,
-            icon: const Icon(Icons.edit_outlined, size: 18),
-            label: const Text('Edit'),
-          ),
-          IconButton.filledTonal(
-            tooltip: 'Duplicate profile',
-            onPressed: busy ? null : onDuplicate,
-            icon: const Icon(Icons.copy_outlined),
-          ),
-          IconButton.filledTonal(
-            tooltip: 'Remove profile',
-            onPressed: busy ? null : onDelete,
-            icon: Icon(Icons.delete_outline, color: palette.danger),
-          ),
-        ],
+            IconButton.filledTonal(
+              tooltip: 'Remove profile',
+              onPressed: busy ? null : onDelete,
+              icon: Icon(Icons.delete_outline, color: palette.danger),
+            ),
+          ],
+        ),
       ),
     );
   }
@@ -567,6 +575,7 @@ class _ProfileEditorState extends State<_ProfileEditor> {
   late bool _useChargeLimit;
   late int _chargeLimit;
   String? _validation;
+  bool _loadingApps = false;
 
   @override
   void initState() {
@@ -721,14 +730,32 @@ class _ProfileEditorState extends State<_ProfileEditor> {
   }
 
   Future<void> _pickApp() async {
-    final apps = await installedApps();
-    if (!mounted) return;
-    final picked = await showSearch<AppInfo?>(
-      context: context,
-      delegate: _AppSearchDelegate(apps),
-    );
-    if (picked != null) {
-      setState(() => _package.text = picked.package);
+    setState(() {
+      _loadingApps = true;
+      _validation = null;
+    });
+    try {
+      final apps = await installedApps();
+      if (!mounted) return;
+      final picked = await showSearch<AppInfo?>(
+        context: context,
+        delegate: _AppSearchDelegate(apps),
+      );
+      if (picked != null && mounted) {
+        setState(() => _package.text = picked.package);
+      }
+    } on PlatformException {
+      if (mounted) {
+        setState(() => _validation = 'Installed apps unavailable. Try again.');
+      }
+    } on MissingPluginException {
+      if (mounted) {
+        setState(
+          () => _validation = 'Installed apps unavailable on this platform.',
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _loadingApps = false);
     }
   }
 
@@ -898,6 +925,20 @@ class _ProfileEditorState extends State<_ProfileEditor> {
                     initiallyExpanded: true,
                     maintainState: true,
                     children: [
+                      ValueListenableBuilder<TextEditingValue>(
+                        valueListenable: _package,
+                        builder: (context, value, child) =>
+                            value.text.trim().isEmpty
+                            ? const SizedBox.shrink()
+                            : AppIdentity(
+                                package: value.text.trim(),
+                                builder: (context, label, icon) => ListTile(
+                                  contentPadding: EdgeInsets.zero,
+                                  leading: icon,
+                                  title: Text(label),
+                                ),
+                              ),
+                      ),
                       TextField(
                         controller: _package,
                         enabled: widget.initialPackage == null,
@@ -918,9 +959,13 @@ class _ProfileEditorState extends State<_ProfileEditor> {
                         Align(
                           alignment: Alignment.centerRight,
                           child: TextButton.icon(
-                            onPressed: _pickApp,
+                            onPressed: _loadingApps ? null : _pickApp,
                             icon: const Icon(Icons.apps_outlined),
-                            label: const Text('Choose installed app'),
+                            label: Text(
+                              _loadingApps
+                                  ? 'Loading apps…'
+                                  : 'Choose installed app',
+                            ),
                           ),
                         ),
                       ],
@@ -1717,14 +1762,27 @@ class _AppSearchDelegate extends SearchDelegate<AppInfo?> {
 
   Widget _buildList() {
     final matches = _matches;
+    if (matches.isEmpty) {
+      return Center(
+        child: Text(
+          apps.isEmpty ? 'No installed apps available' : 'No matching apps',
+        ),
+      );
+    }
     return ListView.builder(
       itemCount: matches.length,
       itemBuilder: (context, index) {
         final app = matches[index];
-        return ListTile(
-          title: Text(app.label),
-          subtitle: Text(app.package),
-          onTap: () => close(context, app),
+        return AppIdentity(
+          key: ValueKey(app.package),
+          package: app.package,
+          label: app.label,
+          builder: (context, label, icon) => ListTile(
+            leading: icon,
+            title: Text(label),
+            subtitle: Text(app.package),
+            onTap: () => close(context, app),
+          ),
         );
       },
     );
