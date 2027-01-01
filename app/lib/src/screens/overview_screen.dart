@@ -1,6 +1,8 @@
 // Live hardware overview and daemon ownership state.
 library;
 
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 
 import '../controller.dart';
@@ -13,8 +15,40 @@ import 'touch_screen.dart';
 import 'system_colors_screen.dart';
 import 'zram_screen.dart';
 
-class OverviewScreen extends StatelessWidget {
+class OverviewScreen extends StatefulWidget {
   const OverviewScreen({super.key});
+
+  @override
+  State<OverviewScreen> createState() => _OverviewScreenState();
+}
+
+class _OverviewScreenState extends State<OverviewScreen> {
+  Timer? _timer;
+
+  @override
+  void initState() {
+    super.initState();
+    _timer = Timer.periodic(const Duration(seconds: 1), (_) => _sample());
+    WidgetsBinding.instance.addPostFrameCallback((_) => _sample());
+  }
+
+  Future<void> _sample() async {
+    if (!mounted ||
+        (WidgetsBinding.instance.lifecycleState != null &&
+            WidgetsBinding.instance.lifecycleState !=
+                AppLifecycleState.resumed) ||
+        !TickerMode.valuesOf(context).enabled ||
+        ModalRoute.of(context)?.isCurrent == false) {
+      return;
+    }
+    await DashScope.of(context).sampleMetrics();
+  }
+
+  @override
+  void dispose() {
+    _timer?.cancel();
+    super.dispose();
+  }
 
   static const _studio = <(IconData, String, String, Widget)>[
     (
@@ -67,9 +101,9 @@ class OverviewScreen extends StatelessWidget {
       builder: (context, controller) {
         final palette = DashPalette.of(context);
         final gpu = controller.gpu;
-        final minHz = (gpu['minHz'] as num?)?.toInt() ?? 0;
-        final maxHz = (gpu['maxHz'] as num?)?.toInt() ?? 0;
-        final zramSize = (controller.memory['zramSize'] as num?)?.toInt() ?? 0;
+        final minHz = (gpu['minHz'] as num?)?.toInt();
+        final maxHz = (gpu['maxHz'] as num?)?.toInt();
+        final zramSize = (controller.memory['zramSize'] as num?)?.toInt();
         final algorithm = controller.memory['zramAlgorithm'] as String? ?? '-';
         final limit = controller.chargeLimit;
         final capacity = controller.capacity;
@@ -79,6 +113,108 @@ class OverviewScreen extends StatelessWidget {
 
         return [
           _DaemonHero(controller: controller),
+          const SizedBox(height: 12),
+          const SectionHeader(
+            title: 'LIVE HARDWARE',
+            subtitle: 'Kernel telemetry · 1 second',
+          ),
+          if (controller.metricsError != controller.error)
+            if (controller.metricsError case final message?) ...[
+              ErrorBanner(message: message),
+              const SizedBox(height: 12),
+            ],
+          MetricGrid(
+            children: [
+              MetricTile(
+                label: 'CPU utilization',
+                icon: Icons.developer_board_outlined,
+                value: _reading(controller, 'cpuPercent'),
+                unit: '%',
+                color: palette.accent,
+              ),
+              MetricTile(
+                label: 'GPU utilization',
+                icon: Icons.memory_outlined,
+                value: _reading(controller, 'gpuLoadPercent'),
+                unit: '%',
+                color: palette.secondary,
+              ),
+              MetricTile(
+                label: 'GPU clock',
+                icon: Icons.speed_outlined,
+                value: controller.metric('gpuHz') == null
+                    ? '--'
+                    : mhzLabel(controller.metric('gpuHz')! ~/ 1000),
+                unit: 'MHz',
+              ),
+              MetricTile(
+                label: 'RAM usage',
+                icon: Icons.storage_outlined,
+                value: _reading(controller, 'memUsedPercent'),
+                unit: '%',
+              ),
+              MetricTile(
+                label: 'Battery level',
+                icon: Icons.battery_std_outlined,
+                value: _reading(controller, 'batteryPercent'),
+                unit: '%',
+              ),
+              MetricTile(
+                label: 'Battery temperature',
+                icon: Icons.thermostat_outlined,
+                value: _reading(controller, 'batteryTempC', decimals: 1),
+                unit: '°C',
+              ),
+              MetricTile(
+                label: 'Hottest thermal zone',
+                icon: Icons.local_fire_department_outlined,
+                value: _reading(controller, 'hottestC', decimals: 1),
+                unit: '°C',
+                color: palette.warn,
+              ),
+              MetricTile(
+                label: 'Load average · 1 min',
+                icon: Icons.timeline_outlined,
+                value: _reading(controller, 'load1', decimals: 2),
+              ),
+            ],
+          ),
+          const SizedBox(height: 12),
+          const SectionHeader(
+            title: 'CPU CLUSTERS',
+            subtitle: 'Detected cpufreq policies',
+          ),
+          SurfaceCard(
+            title: 'Frequency window',
+            subtitle: 'Now / min - max per cpufreq policy',
+            leading: const Icon(Icons.developer_board_outlined),
+            child: clusters.isEmpty
+                ? Text(
+                    'No CPU clusters reported.',
+                    style: Theme.of(context).textTheme.bodySmall,
+                  )
+                : Column(
+                    children: [
+                      for (final entry in clusters.entries)
+                        _ClusterRow(
+                          policy: entry.key,
+                          minKHz: (entry.value['minKHz'] as num?)?.toInt() ?? 0,
+                          maxKHz: (entry.value['maxKHz'] as num?)?.toInt() ?? 0,
+                          curKHz:
+                              (controller.metrics['clusters'] as List?)
+                                      ?.whereType<Map<String, dynamic>>()
+                                      .where(
+                                        (row) =>
+                                            row['policy'].toString() ==
+                                            entry.key,
+                                      )
+                                      .firstOrNull?['curKHz']
+                                  as int?,
+                          governor: entry.value['governor'] as String? ?? '-',
+                        ),
+                    ],
+                  ),
+          ),
           if (controller.ownedEntries.isNotEmpty) ...[
             const SizedBox(height: 12),
             SurfaceCard(
@@ -106,8 +242,8 @@ class OverviewScreen extends StatelessWidget {
           ],
           const SizedBox(height: 12),
           const SectionHeader(
-            title: 'LIVE STATE',
-            subtitle: 'Read from kernel nodes',
+            title: 'DEVICE CONFIGURATION',
+            subtitle: 'Current controls and daemon information',
           ),
           SurfaceCard(
             title: 'System snapshot',
@@ -128,7 +264,9 @@ class OverviewScreen extends StatelessWidget {
                     MetricTile(
                       label: 'Charge limit',
                       icon: Icons.bolt,
-                      value: limit == null || limit == 0 ? 'Off' : '$limit',
+                      value: limit == null
+                          ? '--'
+                          : (limit == 0 ? 'Off' : '$limit'),
                       unit: limit == null || limit == 0 ? null : '%',
                     ),
                     MetricTile(
@@ -146,19 +284,23 @@ class OverviewScreen extends StatelessWidget {
                     MetricTile(
                       label: 'GPU floor',
                       icon: Icons.speed,
-                      value: '${minHz ~/ 1_000_000}',
+                      value: minHz == null ? '--' : mhzLabel(minHz ~/ 1000),
                       unit: 'MHz',
                     ),
                     MetricTile(
                       label: 'GPU ceiling',
                       icon: Icons.speed,
-                      value: '${maxHz ~/ 1_000_000}',
+                      value: maxHz == null ? '--' : mhzLabel(maxHz ~/ 1000),
                       unit: 'MHz',
                     ),
                     MetricTile(
                       label: 'ZRAM',
                       icon: Icons.memory,
-                      value: '${zramSize ~/ (1024 * 1024 * 1024)}',
+                      value: zramSize == null
+                          ? '--'
+                          : (zramSize / (1024 * 1024 * 1024)).toStringAsFixed(
+                              1,
+                            ),
                       unit: 'GiB',
                     ),
                     MetricTile(
@@ -225,36 +367,18 @@ class OverviewScreen extends StatelessWidget {
               ],
             ),
           ),
-          const SizedBox(height: 12),
-          const SectionHeader(
-            title: 'CPU CLUSTERS',
-            subtitle: 'MT6991 · policies 0, 4, 7',
-          ),
-          SurfaceCard(
-            title: 'Frequency window',
-            subtitle: 'Now / min - max per cpufreq policy',
-            leading: const Icon(Icons.developer_board_outlined),
-            child: clusters.isEmpty
-                ? Text(
-                    'No CPU clusters reported.',
-                    style: Theme.of(context).textTheme.bodySmall,
-                  )
-                : Column(
-                    children: [
-                      for (final entry in clusters.entries)
-                        _ClusterRow(
-                          policy: entry.key,
-                          minKHz: (entry.value['minKHz'] as num?)?.toInt() ?? 0,
-                          maxKHz: (entry.value['maxKHz'] as num?)?.toInt() ?? 0,
-                          curKHz: (entry.value['curKHz'] as num?)?.toInt() ?? 0,
-                          governor: entry.value['governor'] as String? ?? '-',
-                        ),
-                    ],
-                  ),
-          ),
         ];
       },
     );
+  }
+
+  static String _reading(
+    DashController controller,
+    String key, {
+    int decimals = 0,
+  }) {
+    final value = controller.metricDouble(key);
+    return value == null ? '--' : value.toStringAsFixed(decimals);
   }
 
   static Color? _batteryColor(DashPalette palette, int? capacity) {
@@ -283,89 +407,48 @@ class _DaemonHero extends StatelessWidget {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            Row(
+            Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              crossAxisAlignment: WrapCrossAlignment.center,
               children: [
-                Container(
-                  width: 44,
-                  height: 44,
-                  decoration: BoxDecoration(
-                    color: (connected ? palette.accent : palette.warn)
-                        .withValues(alpha: 0.16),
-                    borderRadius: BorderRadius.circular(14),
-                  ),
-                  child: Icon(
-                    connected ? Icons.memory : Icons.sync_problem,
-                    color: connected ? palette.accent : palette.warn,
-                  ),
-                ),
-                const SizedBox(width: 12),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        'Dash kernel daemon',
-                        style: Theme.of(context).textTheme.titleLarge,
-                      ),
-                      const SizedBox(height: 2),
-                      Text(
-                        controller.daemonDevice == null
-                            ? 'Xiaomi Dash · MT6991'
-                            : 'Xiaomi Dash · MT6991 · ${controller.daemonDevice}',
-                        style: Theme.of(context).textTheme.bodySmall,
-                      ),
-                    ],
-                  ),
-                ),
                 StatusPill(
                   label: status,
                   icon: connected
                       ? Icons.check_circle_outline
                       : Icons.warning_amber_outlined,
-                  color: connected ? palette.accent : palette.warn,
+                  color: connected ? palette.success : palette.warn,
+                ),
+                Text(
+                  ownedCount == 0
+                      ? 'No owned controls'
+                      : '$ownedCount owned controls',
+                  style: Theme.of(context).textTheme.bodySmall,
                 ),
               ],
             ),
-            const SizedBox(height: 14),
-            Row(
-              children: [
-                Expanded(
-                  child: MetricTile(
-                    label: 'Foreground app',
-                    icon: Icons.apps,
-                    value: controller.activeApp ?? 'none',
-                  ),
-                ),
-                const SizedBox(width: 10),
-                Expanded(
-                  child: MetricTile(
-                    label: 'Owned controls',
-                    icon: Icons.lock_outline,
-                    value: ownedCount == 0 ? 'none' : '$ownedCount',
-                    color: ownedCount == 0 ? null : palette.warn,
-                  ),
-                ),
-              ],
+            const SizedBox(height: 8),
+            Text(
+              controller.activeApp ?? 'No foreground application detected',
+              maxLines: 2,
+              overflow: TextOverflow.ellipsis,
+              style: Theme.of(context).textTheme.bodyMedium,
             ),
-            const SizedBox(height: 12),
-            Row(
+            const SizedBox(height: 8),
+            OverflowBar(
+              spacing: 8,
               children: [
-                Expanded(
-                  child: FilledButton.tonalIcon(
-                    onPressed: controller.busy ? null : controller.refresh,
-                    icon: const Icon(Icons.refresh),
-                    label: const Text('Refresh'),
-                  ),
+                TextButton.icon(
+                  onPressed: controller.busy ? null : controller.refresh,
+                  icon: const Icon(Icons.refresh),
+                  label: const Text('Refresh'),
                 ),
-                const SizedBox(width: 10),
-                Expanded(
-                  child: OutlinedButton.icon(
-                    onPressed: controller.busy || controller.owned.isEmpty
-                        ? null
-                        : controller.releaseAll,
-                    icon: const Icon(Icons.restore),
-                    label: const Text('Release all'),
-                  ),
+                OutlinedButton.icon(
+                  onPressed: controller.busy || controller.owned.isEmpty
+                      ? null
+                      : controller.releaseAll,
+                  icon: const Icon(Icons.restore),
+                  label: const Text('Release all'),
                 ),
               ],
             ),
@@ -388,29 +471,25 @@ class _ClusterRow extends StatelessWidget {
   final String policy;
   final int minKHz;
   final int maxKHz;
-  final int curKHz;
+  final int? curKHz;
   final String governor;
 
   @override
   Widget build(BuildContext context) {
     final palette = DashPalette.of(context);
-    final ratio = maxKHz > 0 ? (curKHz / maxKHz).clamp(0.0, 1.0) : 0.0;
+    final ratio = maxKHz > 0 && curKHz != null
+        ? (curKHz! / maxKHz).clamp(0.0, 1.0)
+        : 0.0;
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: 8),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Row(
+          Wrap(
+            spacing: 8,
+            runSpacing: 4,
+            crossAxisAlignment: WrapCrossAlignment.center,
             children: [
-              Container(
-                width: 8,
-                height: 8,
-                decoration: BoxDecoration(
-                  color: palette.accent,
-                  shape: BoxShape.circle,
-                ),
-              ),
-              const SizedBox(width: 10),
               Text(
                 'policy$policy',
                 style: TextStyle(
@@ -418,25 +497,16 @@ class _ClusterRow extends StatelessWidget {
                   fontWeight: FontWeight.w600,
                 ),
               ),
-              const SizedBox(width: 8),
-              Expanded(
-                child: Text(
-                  governor,
-                  overflow: TextOverflow.ellipsis,
-                  style: Theme.of(context).textTheme.bodySmall,
-                ),
-              ),
+              Text(governor, style: Theme.of(context).textTheme.bodySmall),
               Text(
-                '${mhzLabel(curKHz)} MHz',
+                curKHz == null ? '-- MHz' : '${mhzLabel(curKHz!)} MHz',
                 style: TextStyle(
-                  color: palette.text,
-                  fontSize: 12,
+                  color: palette.accent,
                   fontWeight: FontWeight.w600,
                 ),
               ),
-              const SizedBox(width: 8),
               Text(
-                '${mhzLabel(minKHz)}-${mhzLabel(maxKHz)} MHz',
+                '${mhzLabel(minKHz)}–${mhzLabel(maxKHz)} MHz',
                 style: Theme.of(context).textTheme.bodySmall,
               ),
             ],

@@ -563,6 +563,15 @@ class DashController extends ChangeNotifier {
 
   /// The last hardware snapshot, refreshed on demand by the monitors.
   Map<String, dynamic> metricsDetail = const {};
+  String? metricsError;
+  Future<void>? _metricsRequest;
+  bool _disposed = false;
+
+  @override
+  void dispose() {
+    _disposed = true;
+    super.dispose();
+  }
 
   /// The GPU governors the Mali driver publishes.
   List<String> get gpuGovernors =>
@@ -631,15 +640,32 @@ class DashController extends ChangeNotifier {
   /// Monitors poll this once a second, so it intentionally skips [refresh]:
   /// re-reading a dozen hardware nodes per tick would cost more than the
   /// snapshot itself.
-  Future<void> sampleMetrics() async {
-    final answer = await client.request('GET', 'metrics');
-    if (answer case DaemonOk(:final value)) {
-      metricsDetail = value as Map<String, dynamic>? ?? const {};
-      notifyListeners();
-    } else if (answer case DaemonError(:final message)) {
-      error = message;
-      notifyListeners();
+  Future<void> sampleMetrics() {
+    if (_disposed) return Future.value();
+    return _metricsRequest ??= _readMetrics().whenComplete(() {
+      _metricsRequest = null;
+    });
+  }
+
+  Future<void> _readMetrics() async {
+    try {
+      final answer = await client.request('GET', 'metrics');
+      if (_disposed) return;
+      if (answer case DaemonOk(value: final Map<String, dynamic> value)) {
+        metricsDetail = value;
+        metricsError = null;
+      } else {
+        metricsDetail = const {};
+        metricsError = answer is DaemonError
+            ? answer.message
+            : 'Daemon sent an invalid hardware snapshot';
+      }
+    } catch (error) {
+      if (_disposed) return;
+      metricsDetail = const {};
+      metricsError = 'Hardware monitoring unavailable: $error';
     }
+    if (!_disposed) notifyListeners();
   }
 
   /// Read all live state in parallel.

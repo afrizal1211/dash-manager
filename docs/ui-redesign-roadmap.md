@@ -138,3 +138,9 @@ connected MT6991 device. Dragging the GPU minimum from 338 MHz to 624 MHz
 enables Apply and Reset; tapping Reset restores 338 MHz and disables both
 actions. This device check does not press Apply or change a kernel bound.
 Rotation is returned to free afterward.
+
+### Overview telemetry verification — 2027-01-02
+
+Overview now displays eight live hardware metrics and moves detected CPU clusters above device tools. Missing readings remain unavailable. Telemetry requests share pending work, clear failed snapshots, and stop reading on hidden or background routes.
+
+Validation: 62 Flutter tests pass; Flutter analysis passes; ARM64 release builds in 20.6 seconds under a 5 GiB memory limit and 200% CPU quota. The APK installs successfully on the connected MT6991 device. UI hierarchy confirms live CPU/GPU/RAM/battery/thermal/load readings and detected CPU clusters. Broader visual, landscape, and battery-overhead verification remains part of M7.

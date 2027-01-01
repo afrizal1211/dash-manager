@@ -26,6 +26,7 @@ class _MonitorScreenState extends State<MonitorScreen> {
   static const _history = 60;
 
   Timer? _timer;
+  bool _sampling = false;
   final List<double?> _cpu = [];
   final List<double?> _gpu = [];
   final List<double?> _mem = [];
@@ -51,9 +52,22 @@ class _MonitorScreenState extends State<MonitorScreen> {
 
   Future<void> _sample() async {
     // A hidden tab keeps its history but stops reading the daemon.
-    if (!mounted || !TickerMode.valuesOf(context).enabled) return;
+    if (!mounted ||
+        _sampling ||
+        (WidgetsBinding.instance.lifecycleState != null &&
+            WidgetsBinding.instance.lifecycleState !=
+                AppLifecycleState.resumed) ||
+        !TickerMode.valuesOf(context).enabled ||
+        ModalRoute.of(context)?.isCurrent == false) {
+      return;
+    }
     final controller = DashScope.of(context);
-    await controller.sampleMetrics();
+    _sampling = true;
+    try {
+      await controller.sampleMetrics();
+    } finally {
+      _sampling = false;
+    }
     if (!mounted) return;
     setState(() {
       _push(_cpu, controller.metric('cpuPercent')?.toDouble());
@@ -81,6 +95,11 @@ class _MonitorScreenState extends State<MonitorScreen> {
         final load = controller.metricDouble('load1');
 
         return [
+          if (controller.metricsError != controller.error)
+            if (controller.metricsError case final message?) ...[
+              ErrorBanner(message: message),
+              const SizedBox(height: 12),
+            ],
           const SectionHeader(
             title: 'LIVE',
             subtitle: 'Sampled every second from the kernel',

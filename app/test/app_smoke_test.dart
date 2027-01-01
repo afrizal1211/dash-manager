@@ -439,6 +439,7 @@ void main() {
     expect(find.text('Dash Manager'), findsOneWidget);
     expect(find.text('Connected'), findsOneWidget);
     expect(find.text('com.game'), findsOneWidget);
+    await tester.scrollUntilVisible(find.text('Brightness'), 250);
     expect(find.textContaining('200'), findsWidgets);
     expect(find.text('lz4'), findsOneWidget);
     controller.dispose();
@@ -471,8 +472,11 @@ void main() {
     final controller = makeController();
     await pumpApp(tester, controller);
 
+    await tester.scrollUntilVisible(find.text('fpsgo (global)'), 250);
     expect(find.text('fpsgo (global)'), findsOneWidget);
     expect(find.text('swappiness (app)'), findsOneWidget);
+    await tester.ensureVisible(find.byTooltip('Release fpsgo'));
+    await tester.pumpAndSettle();
     await tester.tap(find.byTooltip('Release fpsgo'));
     await tester.pumpAndSettle();
     expect(sent, contains('ACTION release fpsgo'));
@@ -1270,6 +1274,7 @@ void main() {
     final controller = makeController();
     await pumpApp(tester, controller);
 
+    await tester.scrollUntilVisible(find.text('Daemon version'), 250);
     expect(find.text('Daemon version'), findsOneWidget);
     expect(find.text('2'), findsWidgets);
 

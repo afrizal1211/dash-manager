@@ -73,7 +73,7 @@ against the installed app's UID.
 
 Five tabs organize hardware controls and live readings:
 
-- **Overview** — device status, active controls, and system tools.
+- **Overview** — live hardware metrics, CPU clusters, device status, active controls, and system tools.
 - **Tuning** — GPU and CPU controls, FPS meter, and power settings.
 - **Monitor** — CPU, GPU, memory, battery, and temperatures with history.
 - **Per-App** — foreground context, saved profiles, and global presets.
