@@ -324,6 +324,16 @@ subject to their existing gates.
 
 ### M3 device-published touch and refresh overrides — 2027-01-02
 
+Device import smoke verification: the installed MT6991 APK accepted the base64
+document `eyJwcm9maWxlcyI6e30sInByZXNldHMiOnt9fQ==` through the Import profiles
+dialog. This decodes to empty profiles and presets objects. The dialog closed,
+both existing game profiles remained visible, and the profile file SHA-256
+remained `819fc8938448f5ff5e41f75c99ea1b798dc7450d49291a48585474fa0a47b9e6`.
+This confirms the UI-to-daemon import path without replacing user entries.
+Adding or replacing actual entries on device remains unverified; mocked
+round-trip tests cover those operations. Automatic game activation is pending.
+This check used the previously installed APK; no new build was required.
+
 Follow-up verification fixes import-dialog overflow on a 320 × 640 logical-pixel
 screen with a 280-pixel keyboard inset. The regression reproduced a 196-pixel
 bottom overflow. Native dialog scrolling now keeps Cancel available. All 101
