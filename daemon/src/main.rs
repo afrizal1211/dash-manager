@@ -19,39 +19,55 @@ fn app_uid() -> Option<u32> {
 }
 
 fn main() {
-    if std::env::args().any(|argument| argument == "selftest") {
-        match service::handle("ACTION selftest") {
-            answer if answer.starts_with("OK ") => {
-                println!("{answer}");
-                return;
+    match mode(std::env::args().skip(1)) {
+        Mode::Request(line) => {
+            if let Err(error) = request(&line) {
+                eprintln!("dashd: {error}");
+                std::process::exit(1);
             }
-            answer => {
+        }
+        Mode::Selftest => {
+            let answer = service::handle("ACTION selftest");
+            if answer.starts_with("OK ") {
+                println!("{answer}");
+            } else {
                 eprintln!("{answer}");
                 std::process::exit(1);
             }
         }
-    }
-    if let Some(line) = request_line() {
-        if let Err(error) = request(&line) {
-            eprintln!("dashd: {error}");
-            std::process::exit(1);
+        Mode::Serve => {
+            if let Err(error) = serve() {
+                eprintln!("dashd: {error}");
+                std::process::exit(1);
+            }
         }
-        return;
-    }
-    if let Err(error) = serve() {
-        eprintln!("dashd: {error}");
-        std::process::exit(1);
     }
 }
 
-/// The request after `request` on the command line, if this is a client run.
-fn request_line() -> Option<String> {
-    let mut arguments = std::env::args().skip(1);
-    if arguments.next().as_deref() != Some("request") {
-        return None;
+/// What this process was started to do.
+#[derive(Debug, PartialEq)]
+enum Mode {
+    /// Send one request to the running daemon.
+    Request(String),
+    /// Run the read-only self-test in this process.
+    Selftest,
+    /// Serve the socket.
+    Serve,
+}
+
+/// The mode for the given arguments.
+///
+/// `request` wins over `selftest`: `dashd request ACTION selftest` must ask
+/// the running daemon, not answer from this short-lived client process.
+fn mode(arguments: impl IntoIterator<Item = String>) -> Mode {
+    let arguments: Vec<String> = arguments.into_iter().collect();
+    if arguments.first().map(String::as_str) == Some("request") {
+        return Mode::Request(arguments[1..].join(" "));
     }
-    let line = arguments.collect::<Vec<_>>().join(" ");
-    Some(line)
+    if arguments.iter().any(|argument| argument == "selftest") {
+        return Mode::Selftest;
+    }
+    Mode::Serve
 }
 
 /// Send one request to a running daemon and print its answer.
@@ -275,6 +291,23 @@ fn allowed_uid() -> Result<u32, String> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_request_wins_over_the_selftest_shortcut() {
+        fn args(list: &[&str]) -> Vec<String> {
+            list.iter().map(|s| s.to_string()).collect()
+        }
+        assert_eq!(
+            super::mode(args(&["request", "ACTION", "selftest"])),
+            super::Mode::Request("ACTION selftest".into())
+        );
+        assert_eq!(
+            super::mode(args(&["request", "GET", "daemon"])),
+            super::Mode::Request("GET daemon".into())
+        );
+        assert_eq!(super::mode(args(&["selftest"])), super::Mode::Selftest);
+        assert_eq!(super::mode(args(&[])), super::Mode::Serve);
+    }
+
     #[test]
     fn the_panel_backlight_is_the_authority_for_screen_state() {
         // Dash: the draw node reads 0 while the screen is off, non-zero awake.
