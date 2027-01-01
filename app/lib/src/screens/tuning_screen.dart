@@ -54,6 +54,7 @@ class TuningScreen extends StatelessWidget {
               title: 'Floor / ceiling',
               subtitle: '${controller.gpuLadder.length} kernel steps',
               enabled: !controller.busy,
+              staged: true,
               stepsHz: controller.gpuLadder,
               minHz: gpuMin,
               maxHz: gpuMax,
@@ -238,7 +239,7 @@ List<int> frequencySteps(List<int> publishedHz, {int fallbackHz = 1}) {
 /// Both bounds move only along [steps] (ascending hertz), so the emitted
 /// range is always one the kernel can satisfy, and minimum never passes
 /// maximum.
-class FrequencyRangeField extends StatelessWidget {
+class FrequencyRangeField extends StatefulWidget {
   const FrequencyRangeField({
     super.key,
     required this.title,
@@ -251,6 +252,7 @@ class FrequencyRangeField extends StatelessWidget {
     required this.onChanged,
     this.unitDivisor = 1000000,
     this.unit = 'MHz',
+    this.staged = false,
     this.fallbackFloorHz = 338000000,
     this.fallbackCeilingHz = 1612000000,
   });
@@ -267,15 +269,46 @@ class FrequencyRangeField extends StatelessWidget {
   final void Function(int minHz, int maxHz) onChanged;
   final int unitDivisor;
   final String unit;
+  final bool staged;
   final int fallbackFloorHz;
   final int fallbackCeilingHz;
 
+  @override
+  State<FrequencyRangeField> createState() => _FrequencyRangeFieldState();
+}
+
+class _FrequencyRangeFieldState extends State<FrequencyRangeField> {
+  int? _draftMin;
+  int? _draftMax;
+
+  @override
+  void didUpdateWidget(FrequencyRangeField oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.minHz != widget.minHz ||
+        oldWidget.maxHz != widget.maxHz ||
+        !widget.enabled) {
+      _draftMin = null;
+      _draftMax = null;
+    }
+  }
+
+  void _change(int low, int high) {
+    if (widget.staged) {
+      setState(() {
+        _draftMin = low;
+        _draftMax = high;
+      });
+    } else {
+      widget.onChanged(low, high);
+    }
+  }
+
   String _label(int hz) {
-    final scaled = hz / unitDivisor;
+    final scaled = hz / widget.unitDivisor;
     final text = scaled == scaled.roundToDouble()
         ? scaled.toStringAsFixed(0)
         : scaled.toStringAsFixed(3);
-    return '$text $unit';
+    return '$text ${widget.unit}';
   }
 
   /// The index of the step closest to [target], clamped to [low]..[high].
@@ -296,9 +329,11 @@ class FrequencyRangeField extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final palette = DashPalette.of(context);
-    final steps = stepsHz.isEmpty
-        ? [fallbackFloorHz, fallbackCeilingHz]
-        : frequencySteps(stepsHz);
+    final steps = widget.stepsHz.isEmpty
+        ? [widget.fallbackFloorHz, widget.fallbackCeilingHz]
+        : frequencySteps(widget.stepsHz);
+    final minHz = _draftMin ?? widget.minHz;
+    final maxHz = _draftMax ?? widget.maxHz;
     // A bound of 0 means "no bound": the widest range the ladder offers.
     final lowIndex = _nearestIndex(steps, minHz > 0 ? minHz : steps.first);
     final highIndex = _nearestIndex(
@@ -312,15 +347,15 @@ class FrequencyRangeField extends StatelessWidget {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        if (onToggle != null)
+        if (widget.onToggle != null)
           SwitchListTile(
             contentPadding: EdgeInsets.zero,
-            title: Text(title),
-            subtitle: Text(subtitle),
-            value: enabled,
-            onChanged: onToggle,
+            title: Text(widget.title),
+            subtitle: Text(widget.subtitle),
+            value: widget.enabled,
+            onChanged: widget.onToggle,
           ),
-        if (enabled) ...[
+        if (widget.enabled) ...[
           Row(
             children: [
               Icon(Icons.arrow_downward, size: 14, color: palette.muted),
@@ -353,7 +388,7 @@ class FrequencyRangeField extends StatelessWidget {
               label: 'Min ${_label(low)}',
               onChanged: (value) {
                 final index = value.round().clamp(0, highIndex);
-                onChanged(steps[index], steps[highIndex]);
+                _change(steps[index], steps[highIndex]);
               },
             ),
             Slider(
@@ -364,7 +399,7 @@ class FrequencyRangeField extends StatelessWidget {
               label: 'Max ${_label(high)}',
               onChanged: (value) {
                 final index = value.round().clamp(lowIndex, steps.length - 1);
-                onChanged(steps[lowIndex], steps[index]);
+                _change(steps[lowIndex], steps[index]);
               },
             ),
           ],
@@ -373,6 +408,37 @@ class FrequencyRangeField extends StatelessWidget {
             '${lowIndex + 1}..${highIndex + 1}',
             style: Theme.of(context).textTheme.bodySmall,
           ),
+          if (widget.staged) ...[
+            const SizedBox(height: 8),
+            OverflowBar(
+              spacing: 8,
+              children: [
+                TextButton(
+                  onPressed: _draftMin == null
+                      ? null
+                      : () => setState(() {
+                          _draftMin = null;
+                          _draftMax = null;
+                        }),
+                  child: const Text('Reset'),
+                ),
+                FilledButton(
+                  onPressed: _draftMin == null
+                      ? null
+                      : () {
+                          final low = steps[lowIndex];
+                          final high = steps[highIndex];
+                          setState(() {
+                            _draftMin = null;
+                            _draftMax = null;
+                          });
+                          widget.onChanged(low, high);
+                        },
+                  child: const Text('Apply'),
+                ),
+              ],
+            ),
+          ],
         ],
       ],
     );
@@ -515,6 +581,7 @@ class _CpuClusterCard extends StatelessWidget {
               subtitle:
                   '${controller.clusterFrequencies(policy).length} kernel steps',
               enabled: !controller.busy,
+              staged: true,
               stepsHz: controller.clusterFrequencies(policy),
               minHz: appliedRange?[0] ?? minKHz,
               maxHz: appliedRange?[1] ?? maxKHz,

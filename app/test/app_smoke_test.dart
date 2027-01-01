@@ -1509,6 +1509,12 @@ void main() {
     await tester.pumpAndSettle();
     await tester.drag(gpuMinSlider.first, const Offset(600, 0));
     await tester.pumpAndSettle();
+    expect(sent.where((line) => line.startsWith('SET gpu.range')), isEmpty);
+    final apply = find.descendant(of: gpuCard, matching: find.text('Apply'));
+    await tester.ensureVisible(apply);
+    await tester.pumpAndSettle();
+    await tester.tap(apply);
+    await tester.pumpAndSettle();
     expect(sent, contains('SET gpu.range 1612000000 1612000000'));
     controller.dispose();
   });

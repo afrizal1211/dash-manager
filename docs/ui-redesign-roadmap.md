@@ -120,6 +120,21 @@ The device check also exposed an existing Monitor load-average presentation
 defect: task counts were shown with the load value and a misleading threads
 unit (issue 0012). The first M2 correction removes that unit and labels the
 dimensionless one-minute load. Its targeted Monitor regression passes. This
-follow-up has not yet been rebuilt and installed on the device.
+follow-up is included in the subsequent ARM64 APK installed during M2 checks.
 The screenshot montage in verification-2027-01-02/primary-screens.jpg shows
 the current foundation, not completed redesign acceptance.
+
+## M2 progress
+
+CPU and GPU frequency controls now stage edits until Apply. Reset discards
+the pending edit and leaves the daemon untouched. Profile editors retain
+their existing local draft behavior. All 59 Flutter tests pass, including
+an integration assertion that dragging the GPU range sends no kernel write
+before Apply. Flutter analysis reports no issues. Remaining M2 work includes
+dashboard restructuring, capability handling, and the rest of the tuning UI.
+
+The M2 ARM64 APK also builds successfully (18.3 MB) and installs on the
+connected MT6991 device. Dragging the GPU minimum from 338 MHz to 624 MHz
+enables Apply and Reset; tapping Reset restores 338 MHz and disables both
+actions. This device check does not press Apply or change a kernel bound.
+Rotation is returned to free afterward.
