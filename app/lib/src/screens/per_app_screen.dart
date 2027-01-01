@@ -670,7 +670,12 @@ class _ProfileEditorState extends State<_ProfileEditor> {
       _cpuMaxKHz[policy] = cluster?.range?.last ?? steps.lastOrNull ?? 0;
     }
     _useCpuOnline = data.cpuOnline != null;
-    _cpuOnline = data.cpuOnline ?? const [1, 2, 3, 4, 5, 6, 7];
+    _cpuOnline =
+        data.cpuOnline ??
+        [
+          for (final core in _cpuOnlineChoices())
+            if (widget.controller.coresOnline[core - 1]) core,
+        ];
     _useUfsScheduler = data.ufsScheduler != null;
     final schedulers = widget.controller.ufsChoices;
     _ufsScheduler =
@@ -877,10 +882,33 @@ class _ProfileEditorState extends State<_ProfileEditor> {
 
   List<int> _refreshRates() => frequencySteps(widget.controller.refreshRates);
 
+  List<int> _cpuOnlineChoices() {
+    final states = widget.controller.cpu['coresOnline'];
+    // GET cpu maps these seven booleans to Dash's cpu1..cpu7 hotplug nodes.
+    // An incomplete bitmap cannot establish which cores are available.
+    if (states is! List ||
+        states.length != 7 ||
+        states.any((state) => state is! bool)) {
+      return const [];
+    }
+    return List.generate(states.length, (index) => index + 1);
+  }
+
+  bool _validCpuOnline() {
+    final choices = _cpuOnlineChoices();
+    return _cpuOnline.isNotEmpty &&
+        _cpuOnline.toSet().length == _cpuOnline.length &&
+        _cpuOnline.every(choices.contains) &&
+        cpuPolicyGroups.every((group) => group.any(_cpuOnline.contains));
+  }
+
   bool _validateChoices() {
     String? error;
     final memorySteps = frequencySteps(widget.controller.memoryDvfsSteps);
-    if (_useTouch && !_touchRates().contains(_touch)) {
+    if (_useCpuOnline && !_validCpuOnline()) {
+      error =
+          'Select available CPU cores and keep one core per policy online, or disable its override';
+    } else if (_useTouch && !_touchRates().contains(_touch)) {
       error = 'Select a supported Touch report rate or disable its override';
     } else if (_useRefresh && !_refreshRates().contains(_refresh)) {
       error = 'Select a supported Refresh rate or disable its override';
@@ -1059,6 +1087,7 @@ class _ProfileEditorState extends State<_ProfileEditor> {
   Widget build(BuildContext context) {
     final gpuGovernors = widget.controller.gpuGovernors;
     final ufsSchedulers = widget.controller.ufsChoices;
+    final cpuOnlineChoices = _cpuOnlineChoices();
 
     final palette = DashPalette.of(context);
     return Scaffold(
@@ -1260,16 +1289,28 @@ class _ProfileEditorState extends State<_ProfileEditor> {
                       SwitchListTile(
                         contentPadding: EdgeInsets.zero,
                         title: const Text('CPU cores online'),
+                        subtitle: cpuOnlineChoices.isEmpty
+                            ? const Text(
+                                'CPU hotplug state unavailable from daemon',
+                              )
+                            : _useCpuOnline && !_validCpuOnline()
+                            ? Text(
+                                'CPU core selection needs correction: ${_cpuOnline.join(', ')}',
+                              )
+                            : const Text(
+                                'Keep one core online per CPU policy. cpu0 stays online.',
+                              ),
                         value: _useCpuOnline,
-                        onChanged: (value) =>
-                            setState(() => _useCpuOnline = value),
+                        onChanged: cpuOnlineChoices.isEmpty && !_useCpuOnline
+                            ? null
+                            : (value) => setState(() => _useCpuOnline = value),
                       ),
                       if (_useCpuOnline)
                         Wrap(
                           spacing: 8,
                           runSpacing: 8,
                           children: [
-                            for (var core = 1; core <= 7; core++)
+                            for (final core in cpuOnlineChoices)
                               FilterChip(
                                 label: Text('cpu$core'),
                                 selected: _cpuOnline.contains(core),

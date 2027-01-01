@@ -1369,6 +1369,146 @@ void main() {
     });
   }
 
+  for (final states in <List<Object?>?>[
+    null,
+    [true, true],
+    [true, true, true, true, true, true, null],
+  ]) {
+    testWidgets('CPU hotplug disables unavailable bitmap $states', (
+      tester,
+    ) async {
+      mockDaemon(
+        override: (line) => line == 'GET cpu'
+            ? 'OK ${jsonEncode({..._cpu(), 'coresOnline': states})}'
+            : '',
+      );
+      final controller = makeController();
+      await pumpApp(tester, controller);
+      await tester.tap(find.text('Per-App'));
+      await tester.pumpAndSettle();
+      await tester.ensureVisible(find.text('Add'));
+      await tester.tap(find.text('Add'));
+      await tester.pumpAndSettle();
+      final tile = find.widgetWithText(SwitchListTile, 'CPU cores online');
+      await tester.ensureVisible(tile);
+      await tester.pumpAndSettle();
+      expect(tester.widget<SwitchListTile>(tile).onChanged, isNull);
+      expect(find.widgetWithText(FilterChip, 'cpu1'), findsNothing);
+      expect(
+        find.text('CPU hotplug state unavailable from daemon'),
+        findsOneWidget,
+      );
+      await tester.tap(find.text('Cancel'));
+      await tester.pumpAndSettle();
+      controller.dispose();
+    });
+  }
+
+  for (final cores in <List<int>>[
+    [],
+    [1, 4],
+    [1, 4, 4, 7],
+    [1, 4, 7, 8],
+  ]) {
+    testWidgets('CPU hotplug rejects invalid saved selection $cores', (
+      tester,
+    ) async {
+      final sent = <String>[];
+      mockDaemon(
+        sent: sent,
+        profiles: {
+          'com.game': {'enabled': true, 'cpu_online': cores, 'brightness': 111},
+        },
+      );
+      final controller = makeController();
+      await pumpApp(tester, controller);
+      await tester.tap(find.text('Per-App'));
+      await tester.pumpAndSettle();
+      await tester.ensureVisible(find.text('Edit'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Edit'));
+      await tester.pumpAndSettle();
+      for (final action in ['Save Profile', 'Save as preset']) {
+        await tester.tap(find.text(action));
+        await tester.pumpAndSettle();
+        expect(
+          find.textContaining('Select available CPU cores'),
+          findsOneWidget,
+        );
+      }
+      expect(sent.where((line) => line.startsWith('SET ')), isEmpty);
+      final tile = find.widgetWithText(SwitchListTile, 'CPU cores online');
+      await tester.ensureVisible(tile);
+      await tester.pumpAndSettle();
+      await tester.tap(tile);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Save Profile'));
+      await tester.pumpAndSettle();
+      final write = sent.singleWhere(
+        (line) => line.startsWith('SET app.profile '),
+      );
+      expect(
+        jsonDecode(write.substring('SET app.profile '.length))['profile'],
+        {'enabled': true, 'brightness': 111},
+      );
+      controller.dispose();
+    });
+  }
+
+  testWidgets('CPU hotplug starts from live state and protects each policy', (
+    tester,
+  ) async {
+    final sent = <String>[];
+    mockDaemon(
+      sent: sent,
+      override: (line) => line == 'GET cpu'
+          ? 'OK ${jsonEncode({
+              ..._cpu(),
+              'coresOnline': [true, false, true, true, false, false, true],
+            })}'
+          : '',
+    );
+    final controller = makeController();
+    await pumpApp(tester, controller);
+    await tester.tap(find.text('Per-App'));
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(find.text('Add'));
+    await tester.tap(find.text('Add'));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextField).first, 'com.game');
+    FocusManager.instance.primaryFocus?.unfocus();
+    await tester.pumpAndSettle();
+    final tile = find.widgetWithText(SwitchListTile, 'CPU cores online');
+    await tester.ensureVisible(tile);
+    await tester.pumpAndSettle();
+    await tester.tap(tile);
+    await tester.pumpAndSettle();
+    for (var core = 1; core <= 7; core++) {
+      final chip = tester.widget<FilterChip>(
+        find.widgetWithText(FilterChip, 'cpu$core'),
+      );
+      expect(chip.selected, [1, 3, 4, 7].contains(core));
+      expect(chip.onSelected == null, [4, 7].contains(core));
+    }
+    await tester.ensureVisible(find.widgetWithText(FilterChip, 'cpu5'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.widgetWithText(FilterChip, 'cpu5'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.widgetWithText(FilterChip, 'cpu4'));
+    await tester.pumpAndSettle();
+    expect(sent.where((line) => line.startsWith('SET ')), isEmpty);
+    await tester.tap(find.text('Save Profile'));
+    await tester.pumpAndSettle();
+    final write = sent.singleWhere(
+      (line) => line.startsWith('SET app.profile '),
+    );
+    expect(jsonDecode(write.substring('SET app.profile '.length))['profile'], {
+      'enabled': true,
+      'cpu_online': [1, 3, 5, 7],
+    });
+    controller.dispose();
+  });
+
   testWidgets('unsupported touch hardware blocks a stored override', (
     tester,
   ) async {

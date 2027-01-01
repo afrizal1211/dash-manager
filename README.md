@@ -91,6 +91,9 @@ range controls; unsupported saved ranges must be corrected or disabled.
 Per-App touch and refresh rates also use device-published choices. Missing rates
 disable new overrides; unsupported saved rates must be corrected or disabled
 before saving a profile or preset.
+CPU hotplug overrides require a complete daemon state report and start from
+the live online cores. Invalid selections must be corrected or disabled; each
+CPU policy keeps at least one core online.
 Search profiles by package name and sort by package or enabled state. Duplicate
 opens a draft for another app; saving a new profile cannot overwrite an existing
 package. Profile actions wrap on narrow screens.

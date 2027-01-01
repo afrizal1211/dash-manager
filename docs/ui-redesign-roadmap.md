@@ -381,5 +381,27 @@ save or hardware tuning write was performed during this device check.
 
 ![Device-published profile rates on MT6991](verification-2027-01-02/profile-device-rates.jpg)
 
-M3 remains in progress. Other advanced capability-dependent controls, actual
-device import, and automatic game activation still require verification.
+### M3 CPU hotplug capability validation — 2027-01-02
+
+Per-App CPU hotplug now requires the complete seven-boolean `GET cpu` bitmap
+that the existing daemon maps to cpu1–cpu7. Missing, truncated, or malformed
+reports disable new overrides. New drafts start with the currently online
+cores instead of assuming every core is online. Stored selections remain
+visible for correction or removal. Both profile and preset saves reject empty,
+duplicate, unpublished, or policy-disabling selections before any write. The
+existing per-policy safety constraints and kernel communication are unchanged.
+
+Eight new widget regressions fail before the fix and pass afterward. All 109
+Flutter tests pass; static analysis and diff checks pass. The ARM64 release
+build succeeds in 20.9 seconds under a 5 GiB memory limit, 4 GiB memory pressure
+threshold, and 200% CPU quota, then installs on the connected MT6991 device.
+The editor shows all seven reported online cores and protects cpu7. Enabling
+the draft override and canceling leaves all online states and the saved profile
+SHA-256 unchanged. This device check does not perform a CPU hotplug write.
+
+![Per-App CPU hotplug draft on MT6991](verification-2027-01-02/profile-cpu-hotplug.jpg)
+
+M3 remains in progress: other advanced capability-dependent controls and device
+import/export of nonempty entries still need verification. Automatic activation
+and Home restoration were verified for both saved games in the issue 0027
+checkpoint above. Broader device and battery-overhead checks remain part of M7.
