@@ -117,7 +117,9 @@ last 100 lines of the crash buffer. This is a smoke check, not proof of all
 permission/lifecycle paths or runtime overhead.
 
 The device check also exposed an existing Monitor load-average presentation
-defect: task counts are shown with the load value and a misleading threads
-unit (issue 0012). Correct presentation belongs to the M2 dashboard work.
+defect: task counts were shown with the load value and a misleading threads
+unit (issue 0012). The first M2 correction removes that unit and labels the
+dimensionless one-minute load. Its targeted Monitor regression passes. This
+follow-up has not yet been rebuilt and installed on the device.
 The screenshot montage in verification-2027-01-02/primary-screens.jpg shows
 the current foundation, not completed redesign acceptance.

@@ -1626,6 +1626,14 @@ void main() {
     expect(find.text('37 %'), findsOneWidget);
     expect(find.text('754 MHz'), findsOneWidget);
     expect(find.text('72 %'), findsWidgets);
+    final loadTile = tester.widget<MetricTile>(
+      find.byWidgetPredicate(
+        (widget) =>
+            widget is MetricTile && widget.label == 'Load average · 1 min',
+      ),
+    );
+    expect(loadTile.value, '2.50');
+    expect(loadTile.unit, isNull);
     // The history graph is painted once there are two samples.
     await tester.pump(const Duration(seconds: 1));
     await tester.pumpAndSettle();

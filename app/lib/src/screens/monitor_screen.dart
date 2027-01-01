@@ -79,7 +79,6 @@ class _MonitorScreenState extends State<MonitorScreen> {
         final temp = controller.metricDouble('batteryTempC');
         final hottest = controller.metric('hottestC');
         final load = controller.metricDouble('load1');
-        final threads = controller.metric('threads');
 
         return [
           const SectionHeader(
@@ -135,10 +134,9 @@ class _MonitorScreenState extends State<MonitorScreen> {
                 unit: '°C',
               ),
               MetricTile(
-                label: 'Load average',
+                label: 'Load average · 1 min',
                 icon: Icons.timeline,
                 value: load == null ? '--' : load.toStringAsFixed(2),
-                unit: threads == null ? null : '$threads threads',
               ),
             ],
           ),
