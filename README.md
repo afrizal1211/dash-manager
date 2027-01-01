@@ -69,6 +69,52 @@ The app never runs as root. A separate privileged Rust daemon, `dashd`,
 handles kernel and vendor controls through a local socket authenticated
 against the installed app's UID.
 
+## App experience
+
+Five tabs organize hardware controls and live readings:
+
+- **Overview** — device status, active controls, and system tools.
+- **Tuning** — GPU and CPU controls, FPS meter, and power settings.
+- **Monitor** — CPU, GPU, memory, battery, and temperatures with history.
+- **Per-App** — foreground context, saved profiles, and global presets.
+- **Settings** — Light, Dark, or System theme, overlay configuration, and access status.
+
+The redesigned interface uses grouped cards and a floating navigation dock.
+Light is the default; the dark theme uses AMOLED surfaces. Theme choice persists.
+
+## Monitoring and floating overlay
+
+Monitor samples hardware once per second while open. The FPS meter uses the
+existing daemon FPSGO layer report. Missing sensors remain unavailable.
+
+Enable **Settings → Floating overlay → Show overlay**, then grant Android's
+**display over other apps** permission. One foreground service draws three styles:
+
+| Style | Display |
+|-------|---------|
+| **Default** | Compact grouped readings with a configurable FPS color |
+| **RTSS** | Aligned hardware rows with category colors |
+| **Chart** | FPS history, estimated frame time, optional average, and CPU/GPU utilization gauges |
+
+Choose individual CPU, GPU, NPU, SoC, battery, RAM, and swap metrics. Customize
+colors, sample interval (500/1000/2000 ms), chart history (15/30/60 seconds),
+and position. Drag to move and snap to an edge; tap to toggle compact/expanded
+view or double-tap to open the app. Temporary hide keeps the service running.
+Existing overlay metric choices migrate when the new settings are saved.
+
+Settings distinguish the saved preference, permission, running service, and
+attached window. Disabling the overlay prevents sticky restart from reviving it.
+Sampling requests do not overlap; responses for changed settings are discarded.
+
+Frame time is **estimated as 1000/FPS**, not measured per-frame latency.
+The average uses sampled FPS history. Missing FPS samples break the chart line.
+Renderer/API labels stay hidden until the daemon reports them. Settings previews
+are illustrative. Unavailable sensor readings are never fabricated.
+
+These changes are on the main branch; published releases may contain older code.
+See the [overlay engineering report](docs/overlay-report-2027-01-02.md) for
+verification and remaining device checks.
+
 ## Installation
 
 **Requirements:** a supported `dash` device with KernelSU Next or Magisk.
@@ -102,8 +148,8 @@ Expand a category for supported controls, ranges, and restore behavior.
 
 - **GPU**: profile 0 (driver default) / 1 (balanced) / 2 (max) / 3 (power
   save), or explicit floor/ceiling on the GED ladder.
-- **CPU**: policy7 governor and frequency range, validated against the live
-  OPP table.
+- **CPU**: per-cluster governors and frequency ranges for policy0, policy4,
+  and policy7, validated against each live OPP table.
 - **Memory**: kernel swappiness 0..200; ZRAM size/algorithm, ZRAM compaction,
   and the memory (DDR) DVFS floor/ceiling from the published kernel steps.
 - **FPSGO**: MediaTek frame scheduler switch. Also a per-app profile control,
@@ -204,7 +250,7 @@ socket guarded by `SO_PEERCRED` against the installed app's UID.
 | Path | Role |
 |------|------|
 | [`daemon/`](daemon/) | Privileged Rust daemon: node inventory, verified writes, ownership and restore, per-app profiles, abstract socket |
-| [`app/`](app/) | Flutter UI (Overview, Performance, System, Per-App) + Android socket/foreground channels |
+| [`app/`](app/) | Flutter UI (Overview, Tuning, Monitor, Per-App, Settings) + Android socket, foreground detection, and overlay service |
 | [`module/`](module/) | KernelSU Next / Magisk root module (`module.prop`, `customize.sh`, `service.sh`, `action.sh`, `uninstall.sh`) |
 | [`tools/`](tools/) | Module ZIP assembly and contract checks |
 | [`.github/workflows/`](.github/workflows/) | CI checks and APK/module release builds |
@@ -217,7 +263,7 @@ One request per line, one answer per line over `@dash-manager-dashd`:
 ```text
 GET settings | cpu | memory | status | app.profiles | daemon
 GET gpu | charging | touch | display | display.studio | resolution | zram
-GET system.colors | diagnostics | fpsgo | thermal
+GET system.colors | diagnostics | fpsgo | thermal | fps | metrics
 SET brightness <1..255> | swappiness <0..200> | gpu.profile <0..3>
 SET gpu.range <minHz> <maxHz> | cpu.range <policy> <minKHz> <maxKHz>
 SET cpu.governor <policy> <governor> | fpsgo <0|1>
@@ -259,6 +305,7 @@ cargo clippy --all-targets -- -D warnings
 cargo test
 shellcheck -x module/*.sh tools/*.sh
 (cd app && flutter analyze && flutter test)
+(cd app/android && ./gradlew :app:testDebugUnitTest)
 ```
 
 Building the APK and the arm64 daemon requires Android SDK/NDK; use
