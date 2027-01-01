@@ -17,6 +17,8 @@ import 'touch_screen.dart';
 const _appsChannel = MethodChannel('dash_manager/apps');
 const _chargeProfiles = [0, 25, 33, 65, 85, 90];
 const _bypassThresholds = [0, 20, 40, 80, 90];
+const _colorLabels = {-1: 'ROM', 0: 'Original PRO', 1: 'Vivid', 2: 'Saturated'};
+const _tempLabels = {-1: 'ROM', 1: 'Cool', 2: 'Neutral', 3: 'Warm'};
 
 /// Read installed packages from Android. Failures are presented by the picker.
 Future<List<AppInfo>> installedApps() async {
@@ -695,9 +697,15 @@ class _ProfileEditorState extends State<_ProfileEditor> {
     _useTouch = data.touch != null;
     _touch = data.touch ?? _touchRates().firstOrNull ?? 0;
     _useDisplayColor = data.displayColor != null;
-    _displayColor = data.displayColor ?? 0;
+    final colorModes = _displayModes('colorModes');
+    _displayColor =
+        data.displayColor ??
+        (colorModes.contains(0) ? 0 : colorModes.firstOrNull ?? 0);
     _useDisplayTemp = data.displayTemp != null;
-    _displayTemp = data.displayTemp ?? 2;
+    final temperatures = _displayModes('temperatures');
+    _displayTemp =
+        data.displayTemp ??
+        (temperatures.contains(2) ? 2 : temperatures.firstOrNull ?? 2);
     _useSunlight = data.sunlight != null;
     _sunlight = data.sunlight ?? false;
     _useSilky = data.silky != null;
@@ -884,6 +892,17 @@ class _ProfileEditorState extends State<_ProfileEditor> {
 
   List<int> _refreshRates() => frequencySteps(widget.controller.refreshRates);
 
+  List<int> _displayModes(String key) {
+    if (!widget.controller.displayStudioSupported) return const [];
+    final labels = key == 'colorModes' ? _colorLabels : _tempLabels;
+    return (widget.controller.displayStudio[key] as List?)
+            ?.whereType<int>()
+            .where(labels.containsKey)
+            .toSet()
+            .toList() ??
+        const [];
+  }
+
   bool get _chargingSupported =>
       widget.controller.chargingDetail['supported'] == true;
 
@@ -914,7 +933,23 @@ class _ProfileEditorState extends State<_ProfileEditor> {
   bool _validateChoices() {
     String? error;
     final memorySteps = frequencySteps(widget.controller.memoryDvfsSteps);
-    if (_useCharging &&
+    if (_useDisplayColor &&
+        !_displayModes('colorModes').contains(_displayColor)) {
+      error = 'Select a supported Display colour or disable its override';
+    } else if (_useDisplayTemp &&
+        !_displayModes('temperatures').contains(_displayTemp)) {
+      error = 'Select a supported White balance or disable its override';
+    } else if (!widget.controller.displayStudioSupported &&
+        (_useSunlight || _useSilky || _useVideo || _useDolby)) {
+      final title = _useSunlight
+          ? 'Sunlight readability'
+          : _useSilky
+          ? 'Silky rendering'
+          : _useVideo
+          ? 'Video enhancement'
+          : 'Dolby Vision';
+      error = 'Select a supported $title or disable its override';
+    } else if (_useCharging &&
         (!_chargingSupported || !_chargeProfiles.contains(_charging))) {
       error = 'Select a supported Fast-charge limit or disable its override';
     } else if (_useChargeLimit &&
@@ -1644,22 +1679,31 @@ class _ProfileEditorState extends State<_ProfileEditor> {
                       SwitchListTile(
                         contentPadding: EdgeInsets.zero,
                         title: const Text('Display colour'),
+                        subtitle: _displayModes('colorModes').isEmpty
+                            ? const Text(
+                                'Display colour modes unavailable from daemon',
+                              )
+                            : _useDisplayColor &&
+                                  !_displayModes(
+                                    'colorModes',
+                                  ).contains(_displayColor)
+                            ? Text('Saved mode unavailable: $_displayColor')
+                            : null,
                         value: _useDisplayColor,
-                        onChanged: (value) =>
-                            setState(() => _useDisplayColor = value),
+                        onChanged:
+                            _displayModes('colorModes').isEmpty &&
+                                !_useDisplayColor
+                            ? null
+                            : (value) =>
+                                  setState(() => _useDisplayColor = value),
                       ),
                       if (_useDisplayColor)
                         Wrap(
                           spacing: 8,
                           children: [
-                            for (final (mode, label) in [
-                              (-1, 'ROM'),
-                              (0, 'Original PRO'),
-                              (1, 'Vivid'),
-                              (2, 'Saturated'),
-                            ])
+                            for (final mode in _displayModes('colorModes'))
                               ChoiceChip(
-                                label: Text(label),
+                                label: Text(_colorLabels[mode]!),
                                 selected: _displayColor == mode,
                                 onSelected: (_) =>
                                     setState(() => _displayColor = mode),
@@ -1669,22 +1713,31 @@ class _ProfileEditorState extends State<_ProfileEditor> {
                       SwitchListTile(
                         contentPadding: EdgeInsets.zero,
                         title: const Text('White balance'),
+                        subtitle: _displayModes('temperatures').isEmpty
+                            ? const Text(
+                                'White balance modes unavailable from daemon',
+                              )
+                            : _useDisplayTemp &&
+                                  !_displayModes(
+                                    'temperatures',
+                                  ).contains(_displayTemp)
+                            ? Text('Saved mode unavailable: $_displayTemp')
+                            : null,
                         value: _useDisplayTemp,
-                        onChanged: (value) =>
-                            setState(() => _useDisplayTemp = value),
+                        onChanged:
+                            _displayModes('temperatures').isEmpty &&
+                                !_useDisplayTemp
+                            ? null
+                            : (value) =>
+                                  setState(() => _useDisplayTemp = value),
                       ),
                       if (_useDisplayTemp)
                         Wrap(
                           spacing: 8,
                           children: [
-                            for (final (mode, label) in [
-                              (-1, 'ROM'),
-                              (1, 'Cool'),
-                              (2, 'Neutral'),
-                              (3, 'Warm'),
-                            ])
+                            for (final mode in _displayModes('temperatures'))
                               ChoiceChip(
-                                label: Text(label),
+                                label: Text(_tempLabels[mode]!),
                                 selected: _displayTemp == mode,
                                 onSelected: (_) =>
                                     setState(() => _displayTemp = mode),
@@ -1721,17 +1774,43 @@ class _ProfileEditorState extends State<_ProfileEditor> {
                           (bool on) => _dolby = on,
                         ),
                       ])
-                        SwitchListTile(
-                          contentPadding: EdgeInsets.zero,
-                          title: Text(title),
-                          subtitle: const Text(
-                            'Set on enter, released on leave',
-                          ),
-                          value: used,
-                          onChanged: (on) => setState(() {
-                            setUsed(on);
-                            if (on) setValue(value);
-                          }),
+                        Column(
+                          key: ValueKey('profile-$title'),
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            SwitchListTile(
+                              contentPadding: EdgeInsets.zero,
+                              title: Text(title),
+                              subtitle: Text(
+                                widget.controller.displayStudioSupported
+                                    ? 'Set on enter, released on leave'
+                                    : 'Display control unavailable from daemon',
+                              ),
+                              value: used,
+                              onChanged:
+                                  !widget.controller.displayStudioSupported &&
+                                      !used
+                                  ? null
+                                  : (on) => setState(() => setUsed(on)),
+                            ),
+                            if (used &&
+                                widget.controller.displayStudioSupported)
+                              Wrap(
+                                spacing: 8,
+                                children: [
+                                  for (final (enabled, label) in [
+                                    (true, 'On'),
+                                    (false, 'Off'),
+                                  ])
+                                    ChoiceChip(
+                                      label: Text(label),
+                                      selected: value == enabled,
+                                      onSelected: (_) =>
+                                          setState(() => setValue(enabled)),
+                                    ),
+                                ],
+                              ),
+                          ],
                         ),
                     ],
                   ),

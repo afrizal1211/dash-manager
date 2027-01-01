@@ -432,3 +432,41 @@ profile save or charging-control write was performed during this device check.
 
 M3 remains in progress: other advanced capability-dependent controls and device
 import/export of nonempty entries still need verification.
+
+### M3 display override controls — 2027-01-02
+
+Per-App display colour and white balance now use recognized modes published by
+the daemon instead of offering every hardcoded mode. Missing display service
+support or missing mode tables disable new overrides. Saved unsupported modes
+remain visible for correction or removal. Both profile and preset saves reject
+unsupported display overrides before sending a write. New drafts prefer
+Original PRO and Neutral when published, otherwise the first available mode.
+ROM modes and valid saved choices retain their exact values.
+
+Sunlight readability, Silky rendering, Video enhancement, and Dolby Vision now
+provide separate On/Off choices beneath their override switches. Previously,
+the switches only included or removed an override and could not change its
+boolean value. All four controls require the daemon's display service
+capability. Existing unsupported overrides can still be removed. The current
+daemon reports service availability, not separate support flags for each
+enhancement; vendor operation failures continue through existing error handling.
+
+Seventeen new regressions fail against the previous editor. All 19 display
+checks pass after the fix, including four 320 × 640 logical-pixel checks,
+published-mode restrictions, missing support, exact mode/boolean round trips,
+and profile/preset rejection before writes. All 137 Flutter tests pass without
+warnings; static analysis, formatting, and diff checks pass.
+
+The ARM64 release build succeeds in 22.5 seconds under a 5 GiB memory limit,
+4 GiB memory pressure threshold, and 200% CPU quota, then installs on MT6991.
+Device verification confirms the published colour and white-balance choices,
+Original PRO and Neutral draft defaults, and separate On/Off choices for all
+four enhancements. Selecting Sunlight On affects only the draft. Cancel leaves
+daemon ownership and applied controls unchanged, and the profile file retains
+SHA-256 `819fc8938448f5ff5e41f75c99ea1b798dc7450d49291a48585474fa0a47b9e6`.
+No display operation was applied during this check.
+
+![Per-App display overrides on MT6991](verification-2027-01-02/profile-display-overrides.jpg)
+
+M3 remains in progress: remaining advanced controls and device import/export
+of nonempty entries still need verification.

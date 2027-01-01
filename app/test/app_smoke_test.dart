@@ -1510,6 +1510,309 @@ void main() {
   });
 
   for (final support in [false, null]) {
+    testWidgets('display overrides disable unavailable support $support', (
+      tester,
+    ) async {
+      mockDaemon(
+        override: (line) => line == 'GET display.studio'
+            ? 'OK ${jsonEncode({..._displayStudio(), 'supported': support})}'
+            : '',
+      );
+      final controller = makeController();
+      await pumpApp(tester, controller);
+      await tester.tap(find.text('Per-App'));
+      await tester.pumpAndSettle();
+      await tester.ensureVisible(find.text('Add'));
+      await tester.tap(find.text('Add'));
+      await tester.pumpAndSettle();
+      for (final title in [
+        'Display colour',
+        'White balance',
+        'Sunlight readability',
+        'Silky rendering',
+        'Video enhancement',
+        'Dolby Vision',
+      ]) {
+        final tile = find.widgetWithText(SwitchListTile, title);
+        await tester.ensureVisible(tile);
+        await tester.pumpAndSettle();
+        expect(tester.widget<SwitchListTile>(tile).onChanged, isNull);
+      }
+      await tester.tap(find.text('Cancel'));
+      await tester.pumpAndSettle();
+      controller.dispose();
+    });
+  }
+
+  for (final (title, field) in [
+    ('Display colour', 'display_color'),
+    ('White balance', 'display_temp'),
+    ('Sunlight readability', 'sunlight'),
+    ('Silky rendering', 'silky'),
+    ('Video enhancement', 'video'),
+    ('Dolby Vision', 'dolby'),
+  ]) {
+    testWidgets('display rejects unavailable saved $field', (tester) async {
+      final sent = <String>[];
+      mockDaemon(
+        sent: sent,
+        profiles: {
+          'com.game': {
+            'enabled': true,
+            'brightness': 111,
+            field: field.startsWith('display_') ? 1 : false,
+          },
+        },
+        override: (line) => line == 'GET display.studio'
+            ? 'OK ${jsonEncode({..._displayStudio(), 'supported': false})}'
+            : '',
+      );
+      final controller = makeController();
+      await pumpApp(tester, controller);
+      await tester.tap(find.text('Per-App'));
+      await tester.pumpAndSettle();
+      await tester.ensureVisible(find.text('Edit'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Edit'));
+      await tester.pumpAndSettle();
+      for (final action in ['Save Profile', 'Save as preset']) {
+        await tester.tap(find.text(action));
+        await tester.pumpAndSettle();
+        expect(
+          find.textContaining('Select a supported $title'),
+          findsOneWidget,
+        );
+      }
+      expect(sent.where((line) => line.startsWith('SET ')), isEmpty);
+      final tile = find.widgetWithText(SwitchListTile, title);
+      await tester.ensureVisible(tile);
+      await tester.pumpAndSettle();
+      await tester.tap(tile);
+      await tester.pumpAndSettle();
+      expect(tester.widget<SwitchListTile>(tile).onChanged, isNull);
+      await tester.tap(find.text('Save Profile'));
+      await tester.pumpAndSettle();
+      final write = sent.singleWhere(
+        (line) => line.startsWith('SET app.profile '),
+      );
+      expect(
+        jsonDecode(write.substring('SET app.profile '.length))['profile'],
+        {'enabled': true, 'brightness': 111},
+      );
+      controller.dispose();
+    });
+  }
+
+  for (final (title, field, key, published, label) in [
+    ('Display colour', 'display_color', 'colorModes', 2, 'Saturated'),
+    ('White balance', 'display_temp', 'temperatures', 3, 'Warm'),
+  ]) {
+    for (final missing in [false, true]) {
+      testWidgets('display validates published $field missing=$missing', (
+        tester,
+      ) async {
+        final sent = <String>[];
+        mockDaemon(
+          sent: sent,
+          profiles: {
+            'com.game': {'enabled': true, field: 1},
+          },
+          override: (line) => line == 'GET display.studio'
+              ? 'OK ${jsonEncode({
+                  ..._displayStudio(),
+                  key: missing ? null : [published, published],
+                })}'
+              : '',
+        );
+        final controller = makeController();
+        await pumpApp(tester, controller);
+        await tester.tap(find.text('Per-App'));
+        await tester.pumpAndSettle();
+        await tester.ensureVisible(find.text('Edit'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Edit'));
+        await tester.pumpAndSettle();
+        for (final action in ['Save Profile', 'Save as preset']) {
+          await tester.tap(find.text(action));
+          await tester.pumpAndSettle();
+          expect(
+            find.textContaining('Select a supported $title'),
+            findsOneWidget,
+          );
+        }
+        expect(sent.where((line) => line.startsWith('SET ')), isEmpty);
+        final tile = find.widgetWithText(SwitchListTile, title);
+        await tester.ensureVisible(tile);
+        await tester.pumpAndSettle();
+        if (missing) {
+          await tester.tap(tile);
+        } else {
+          final choice = find.widgetWithText(ChoiceChip, label);
+          await tester.ensureVisible(choice);
+          await tester.pumpAndSettle();
+          expect(choice, findsOneWidget);
+          await tester.tap(choice);
+        }
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Save Profile'));
+        await tester.pumpAndSettle();
+        final write = sent.singleWhere(
+          (line) => line.startsWith('SET app.profile '),
+        );
+        expect(
+          jsonDecode(write.substring('SET app.profile '.length))['profile'],
+          {'enabled': true, if (!missing) field: published},
+        );
+        controller.dispose();
+      });
+    }
+  }
+
+  for (final (title, field) in [
+    ('Sunlight readability', 'sunlight'),
+    ('Silky rendering', 'silky'),
+    ('Video enhancement', 'video'),
+    ('Dolby Vision', 'dolby'),
+  ]) {
+    testWidgets('display feature $field selects On and Off', (tester) async {
+      final sent = <String>[];
+      mockDaemon(
+        sent: sent,
+        profiles: {
+          'com.game': {'enabled': true, field: false},
+        },
+      );
+      final controller = makeController();
+      await pumpApp(tester, controller);
+      await tester.tap(find.text('Per-App'));
+      await tester.pumpAndSettle();
+      await tester.ensureVisible(find.text('Edit'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Edit'));
+      await tester.pumpAndSettle();
+      tester.view.physicalSize = const Size(320, 640);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      await tester.pumpAndSettle();
+      final section = find.byKey(ValueKey('profile-$title'));
+      for (final label in ['Off', 'On', 'Off']) {
+        final choice = find.descendant(
+          of: section,
+          matching: find.widgetWithText(ChoiceChip, label),
+        );
+        await tester.ensureVisible(choice);
+        await tester.pumpAndSettle();
+        await tester.tap(choice);
+        await tester.pumpAndSettle();
+        expect(tester.widget<ChoiceChip>(choice).selected, isTrue);
+      }
+      await tester.tap(find.text('Save Profile'));
+      await tester.pumpAndSettle();
+      final write = sent.singleWhere(
+        (line) => line.startsWith('SET app.profile '),
+      );
+      expect(
+        jsonDecode(write.substring('SET app.profile '.length))['profile'],
+        {'enabled': true, field: false},
+      );
+      controller.dispose();
+    });
+  }
+
+  for (final (color, temperature, enabled) in [(0, 2, false), (-1, -1, true)]) {
+    testWidgets('display preserves saved modes $color and features $enabled', (
+      tester,
+    ) async {
+      final sent = <String>[];
+      final profile = {
+        'enabled': true,
+        'display_color': color,
+        'display_temp': temperature,
+        'sunlight': enabled,
+        'silky': enabled,
+        'video': enabled,
+        'dolby': enabled,
+      };
+      mockDaemon(sent: sent, profiles: {'com.game': profile});
+      final controller = makeController();
+      await pumpApp(tester, controller);
+      await tester.tap(find.text('Per-App'));
+      await tester.pumpAndSettle();
+      await tester.ensureVisible(find.text('Edit'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Edit'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Save Profile'));
+      await tester.pumpAndSettle();
+      final write = sent.singleWhere(
+        (line) => line.startsWith('SET app.profile '),
+      );
+      expect(
+        jsonDecode(write.substring('SET app.profile '.length))['profile'],
+        profile,
+      );
+      controller.dispose();
+    });
+  }
+
+  testWidgets('display new overrides start from published modes', (
+    tester,
+  ) async {
+    final sent = <String>[];
+    mockDaemon(
+      sent: sent,
+      override: (line) => line == 'GET display.studio'
+          ? 'OK ${jsonEncode({
+              ..._displayStudio(),
+              'colorModes': [2],
+              'temperatures': [3],
+            })}'
+          : '',
+    );
+    final controller = makeController();
+    await pumpApp(tester, controller);
+    await tester.tap(find.text('Per-App'));
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(find.text('Add'));
+    await tester.tap(find.text('Add'));
+    await tester.pumpAndSettle();
+    await tester.enterText(
+      find.widgetWithText(TextField, 'Package'),
+      'com.game',
+    );
+    FocusManager.instance.primaryFocus?.unfocus();
+    await tester.pumpAndSettle();
+    for (final (title, label) in [
+      ('Display colour', 'Saturated'),
+      ('White balance', 'Warm'),
+    ]) {
+      final tile = find.widgetWithText(SwitchListTile, title);
+      await tester.ensureVisible(tile);
+      await tester.pumpAndSettle();
+      await tester.tap(tile);
+      await tester.pumpAndSettle();
+      expect(
+        tester
+            .widget<ChoiceChip>(find.widgetWithText(ChoiceChip, label))
+            .selected,
+        isTrue,
+      );
+    }
+    await tester.tap(find.text('Save Profile'));
+    await tester.pumpAndSettle();
+    final write = sent.singleWhere(
+      (line) => line.startsWith('SET app.profile '),
+    );
+    expect(jsonDecode(write.substring('SET app.profile '.length))['profile'], {
+      'enabled': true,
+      'display_color': 2,
+      'display_temp': 3,
+    });
+    controller.dispose();
+  });
+
+  for (final support in [false, null]) {
     testWidgets('charging overrides disable unavailable support $support', (
       tester,
     ) async {
