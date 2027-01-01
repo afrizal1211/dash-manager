@@ -470,3 +470,40 @@ No display operation was applied during this check.
 
 M3 remains in progress: remaining advanced controls and device import/export
 of nonempty entries still need verification.
+
+### GPU clock telemetry correction — 2027-01-02
+
+Overview and Live Monitor shared a stale GPU clock source:
+`/sys/class/devfreq/48000000.mali/cur_freq`. During a game launch, that
+node reported 910 MHz while GED selected a physical operating point of
+1352 MHz. It also reported 26 MHz while GED selected 338 MHz.
+
+The shared daemon `gpuHz` field now reads the starred physical operating
+point in `/sys/kernel/ged/hal/opp_logs` and converts MHz to Hz. Overview,
+Live Monitor, and overlay consumers keep the existing field and units.
+Missing, unsupported, ambiguous, or malformed tables produce unavailable
+telemetry rather than falling back to stale devfreq values.
+
+The source was checked against Xiaomi's Dash kernel implementation of
+[`opp_logs_show`](https://github.com/MiCode/MTK_kernel_device_modules/blob/dash-w-oss/drivers/gpu/mediatek/ged/src/ged_hal.c).
+The table marks the current physical OPP; GED's `current_freqency` can
+instead report a virtual DCS-scaled frequency. The reported physical OPP
+is the last selected operating point, not a measurement of a powered-off clock.
+Reading the table does not reset its residency counters.
+
+Two parser tests cover real table formatting, unit conversion, missing
+support, malformed rows, duplicate markers, and overflow. All 121 Rust
+tests and Clippy with warnings denied pass. The ARM64 release build passes
+with 16 KiB LOAD alignment under a 4 GiB memory limit, 3 GiB memory pressure
+threshold, and 200% CPU quota.
+
+The new daemon is active on the rooted MT6991 device, with the previous
+binary retained for rollback. Thirty samples across Overview, game launch,
+and Home report 338 and 936 MHz; all 29 intervals with unchanged GED endpoints
+match the daemon reading. Generic devfreq disagrees in all 30 samples.
+The profile file SHA-256 remains
+`819fc8938448f5ff5e41f75c99ea1b798dc7450d49291a48585474fa0a47b9e6`,
+and returning Home leaves no active profile or owned controls.
+
+![Overview GPU clock on MT6991](verification-2027-01-02/gpu-overview.jpg)
+![Live Monitor GPU clock on MT6991](verification-2027-01-02/gpu-monitor.jpg)

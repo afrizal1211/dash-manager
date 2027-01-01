@@ -12,6 +12,41 @@ use crate::dash;
 use crate::node;
 use std::path::Path;
 
+/// The selected physical GPU OPP in Hz, not GED's DCS-scaled virtual frequency.
+///
+/// Dash's generic devfreq `cur_freq` can retain an old value (for example
+/// 910 MHz). GED marks the real OPP in its residency table. This is the last
+/// selected OPP, not a measurement of a powered-off clock. Missing telemetry
+/// stays unavailable instead of falling back to the stale devfreq value.
+pub fn current_hz() -> Option<i64> {
+    node::read(Path::new(dash::GPU_OPP_LOGS))
+        .ok()
+        .and_then(|raw| parse_current_hz(&raw))
+}
+
+fn parse_current_hz(raw: &str) -> Option<i64> {
+    if !raw
+        .lines()
+        .any(|line| line.split_whitespace().eq(["GPU", "Freq(MHz)", "Time(ms)"]))
+    {
+        return None;
+    }
+    let mut marked = raw
+        .lines()
+        .filter_map(|line| line.trim_start().strip_prefix('*'));
+    let row = marked.next()?;
+    if marked.next().is_some() {
+        return None;
+    }
+    let mut fields = row.split_whitespace();
+    let mhz = fields.next()?.parse::<i64>().ok()?;
+    fields.next()?.parse::<u64>().ok()?;
+    if mhz <= 0 || fields.next().is_some() {
+        return None;
+    }
+    mhz.checked_mul(1_000_000)
+}
+
 /// The GPU ladder in Hz, fastest first, as the GED index nodes address it.
 pub fn ladder_hz() -> Result<Vec<u64>, String> {
     let raw = node::read(Path::new(dash::GPU_OPP_LADDER))?;
@@ -125,6 +160,40 @@ pub fn set_governor(name: &str) -> Result<String, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_starred_real_opp_is_reported_in_hertz() {
+        // Captured table format from Dash. Residency time is not frequency.
+        let raw =
+            "Last TS: 1798843454329\nGPU Freq(MHz)  Time(ms)\n 1612 1\n 910 53968\n* 338 4104547\n";
+        assert_eq!(parse_current_hz(raw), Some(338_000_000));
+        assert_eq!(
+            parse_current_hz(&raw.replace("* 338 4104547", "*1352 24")),
+            Some(1_352_000_000)
+        );
+    }
+
+    #[test]
+    fn missing_or_malformed_opp_telemetry_stays_unavailable() {
+        let header = "GPU Freq(MHz)  Time(ms)\n";
+        for row in [
+            "",
+            "338 10",
+            "*",
+            "*0 10",
+            "*-1 10",
+            "*abc 10",
+            "*338",
+            "*338 abc",
+            "*338 10 extra",
+            "*338 1\n*910 2",
+            "*9223372036854775807 1",
+        ] {
+            assert_eq!(parse_current_hz(&format!("{header}{row}")), None, "{row}");
+        }
+        assert_eq!(parse_current_hz("Not Supported.\n"), None);
+        assert_eq!(parse_current_hz("GPU Freq(kHz) Time(ms)\n*338000 1"), None);
+    }
 
     fn ladder() -> Vec<u64> {
         vec![1_612_000_000, 1_300_000_000, 988_000_000, 936_000_000]

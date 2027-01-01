@@ -176,7 +176,7 @@ pub fn snapshot() -> Value {
                 "curKHz": policy_freq(*policy),
             }))
             .collect::<Vec<Value>>(),
-        "gpuHz": read_i64(&Path::new(dash::GPU_ROOT).join("cur_freq")),
+        "gpuHz": crate::gpu::current_hz(),
         "gpuLoadPercent": gpu_utilization,
         "memTotalKB": memory.total_kb,
         "memAvailableKB": memory.available_kb,

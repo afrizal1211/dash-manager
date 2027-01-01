@@ -44,6 +44,9 @@ pub const GPU_ROOT: &str = "/sys/class/devfreq/48000000.mali";
 /// index into it.
 pub const GPU_OPP_LADDER: &str = "/proc/gpufreqv2/gpu_working_opp_table";
 
+/// GED residency table; its starred row is the selected physical OPP in MHz.
+pub const GPU_OPP_LOGS: &str = "/sys/kernel/ged/hal/opp_logs";
+
 /// GED floor index, written for a GPU minimum.
 pub const GPU_GED_BOOST: &str = "/sys/kernel/ged/hal/custom_boost_gpu_freq";
 

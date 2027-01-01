@@ -84,6 +84,11 @@ AMOLED Black is the default. Dark uses graphite surfaces. Existing theme choices
 remain saved. Dynamic color uses the Android system accents where supported and
 falls back to the fixed palette elsewhere. Density and reduced motion also persist.
 
+GPU clock telemetry uses the selected physical operating point reported by GED.
+Dash's generic devfreq clock can retain a stale value, including 910 MHz.
+Unavailable GED readings display as unavailable; the selected operating point
+does not measure a powered-off GPU clock. See the [device verification](docs/ui-redesign-roadmap.md#gpu-clock-telemetry-correction--2027-01-02).
+
 Per-App editing now uses a dedicated page with expandable sections and persistent save actions. See the [editor verification](docs/ui-redesign-roadmap.md#dedicated-per-app-editor--2027-01-02).
 Governor and UFS scheduler overrides use kernel-published choices. Unsupported saved values must be corrected or disabled before saving a profile or preset.
 CPU/GPU and Memory DVFS ranges also require published frequency steps. Missing tables disable
