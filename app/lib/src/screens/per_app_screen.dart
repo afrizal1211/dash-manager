@@ -48,134 +48,139 @@ class PerAppScreen extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return DashView(
+    return ScreenList(
       builder: (context, controller) {
         final entries = controller.profiles.entries.toList();
         final palette = DashPalette.of(context);
-        return ScreenList(
-          builder: (context, controller) {
-            return [
-              SurfaceCard(
-                title: 'Foreground app',
-                subtitle:
-                    'Enabled via Accessibility service in Android settings',
-                leading: const Icon(Icons.apps_outlined),
-                child: Row(
-                  children: [
-                    Expanded(
-                      child: Text(
-                        controller.activeApp ?? 'none',
-                        style: TextStyle(color: palette.text),
-                      ),
-                    ),
-                    TextButton(
-                      onPressed: controller.busy || controller.activeApp == null
-                          ? null
-                          : () =>
-                                controller.foregroundApp(controller.activeApp!),
-                      child: const Text('Reapply'),
-                    ),
-                  ],
-                ),
-              ),
-              const SizedBox(height: 12),
-              if (controller.presets.isNotEmpty) ...[
-                Text(
-                  'Global presets (${controller.presets.length})',
-                  style: Theme.of(context).textTheme.titleMedium,
-                ),
-                const SizedBox(height: 8),
-                for (final entry in controller.presets.entries) ...[
-                  _PresetTile(
-                    name: entry.key,
-                    data: AppProfileData.fromJson(
-                      (entry.value as Map<String, dynamic>?) ?? const {},
-                    ),
-                    busy: controller.busy,
-                    onApply: () => controller.applyPreset(entry.key),
-                    onDelete: () => controller.deletePreset(entry.key),
+        return [
+          const SectionHeader(title: 'CONTEXT'),
+          SurfaceCard(
+            title: 'Foreground app',
+            subtitle: 'Enabled via Accessibility service in Android settings',
+            leading: const Icon(Icons.apps_outlined),
+            trailing: controller.activeApp == null
+                ? null
+                : StatusPill(
+                    label: 'ACTIVE',
+                    icon: Icons.play_arrow_outlined,
+                    color: palette.accent,
                   ),
-                  const SizedBox(height: 10),
-                ],
-                Align(
-                  alignment: Alignment.centerRight,
-                  child: TextButton.icon(
-                    onPressed: controller.busy
-                        ? null
-                        : controller.releasePresetControls,
-                    icon: const Icon(Icons.restore),
-                    label: const Text('Release preset controls'),
+            child: Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    controller.activeApp ?? 'none',
+                    style: TextStyle(
+                      color: controller.activeApp == null
+                          ? palette.muted
+                          : palette.text,
+                      fontWeight: FontWeight.w600,
+                    ),
                   ),
                 ),
-                const SizedBox(height: 12),
+                TextButton.icon(
+                  onPressed: controller.busy || controller.activeApp == null
+                      ? null
+                      : () => controller.foregroundApp(controller.activeApp!),
+                  icon: const Icon(Icons.refresh, size: 18),
+                  label: const Text('Reapply'),
+                ),
               ],
-              Row(
-                children: [
-                  Text(
-                    'Profiles (${entries.length})',
-                    style: Theme.of(context).textTheme.titleMedium,
-                  ),
-                  const Spacer(),
-                  TextButton.icon(
-                    onPressed: controller.busy || !controller.connected
-                        ? null
-                        : () => _openImport(context, controller),
-                    icon: const Icon(Icons.file_download_outlined),
-                    label: const Text('Import'),
-                  ),
-                  const SizedBox(width: 8),
-                  FilledButton.icon(
-                    onPressed: controller.busy
-                        ? null
-                        : () => _openEditor(context, controller, null),
-                    icon: const Icon(Icons.add),
-                    label: const Text('Add'),
-                  ),
-                ],
-              ),
-              if (controller.profiles.isNotEmpty ||
-                  controller.presets.isNotEmpty)
-                Align(
-                  alignment: Alignment.centerRight,
-                  child: TextButton.icon(
-                    onPressed: controller.busy || !controller.connected
-                        ? null
-                        : () => _openExport(context, controller),
-                    icon: const Icon(Icons.file_upload_outlined),
-                    label: const Text('Export JSON'),
-                  ),
+            ),
+          ),
+          const SizedBox(height: 12),
+          if (controller.presets.isNotEmpty) ...[
+            SectionHeader(
+              title: 'Global presets (${controller.presets.length})',
+            ),
+            for (final entry in controller.presets.entries) ...[
+              _PresetTile(
+                name: entry.key,
+                data: AppProfileData.fromJson(
+                  (entry.value as Map<String, dynamic>?) ?? const {},
                 ),
-              const SizedBox(height: 12),
-              if (entries.isEmpty)
-                const SurfaceCard(
-                  title: 'No profiles yet',
-                  subtitle: 'Add one to customise controls for a specific app',
-                  child: SizedBox(height: 20),
-                )
-              else
-                for (final entry in entries) ...[
-                  _ProfileTile(
-                    package: entry.key,
-                    data: AppProfileData.fromJson(
-                      (entry.value as Map<String, dynamic>?) ?? const {},
-                    ),
-                    active: controller.activeApp == entry.key,
-                    busy: controller.busy,
-                    onToggle: (enabled) => controller.saveProfile(
-                      entry.key,
-                      AppProfileData.fromJson(
-                        (entry.value as Map<String, dynamic>?) ?? const {},
-                      ).copyWithEnabled(enabled),
-                    ),
-                    onEdit: () => _openEditor(context, controller, entry.key),
-                    onApply: () => controller.foregroundApp(entry.key),
-                    onDelete: () => controller.clearProfile(entry.key),
-                  ),
-                  const SizedBox(height: 10),
-                ],
-            ];
-          },
-        );
+                busy: controller.busy,
+                onApply: () => controller.applyPreset(entry.key),
+                onDelete: () => controller.deletePreset(entry.key),
+              ),
+              const SizedBox(height: 10),
+            ],
+            Align(
+              alignment: Alignment.centerRight,
+              child: TextButton.icon(
+                onPressed: controller.busy
+                    ? null
+                    : controller.releasePresetControls,
+                icon: const Icon(Icons.restore),
+                label: const Text('Release preset controls'),
+              ),
+            ),
+            const SizedBox(height: 12),
+          ],
+          SectionHeader(title: 'Profiles (${entries.length})'),
+          Row(
+            children: [
+              Expanded(
+                child: FilledButton.icon(
+                  onPressed: controller.busy
+                      ? null
+                      : () => _openEditor(context, controller, null),
+                  icon: const Icon(Icons.add),
+                  label: const Text('Add'),
+                ),
+              ),
+              const SizedBox(width: 8),
+              IconButton.filledTonal(
+                tooltip: 'Import profiles',
+                onPressed: controller.busy || !controller.connected
+                    ? null
+                    : () => _openImport(context, controller),
+                icon: const Icon(Icons.file_download_outlined),
+              ),
+              const SizedBox(width: 8),
+              IconButton.filledTonal(
+                tooltip: 'Export profiles',
+                onPressed:
+                    controller.busy ||
+                        !controller.connected ||
+                        (controller.profiles.isEmpty &&
+                            controller.presets.isEmpty)
+                    ? null
+                    : () => _openExport(context, controller),
+                icon: const Icon(Icons.file_upload_outlined),
+              ),
+            ],
+          ),
+          const SizedBox(height: 12),
+          if (entries.isEmpty)
+            const SurfaceCard(
+              title: 'No profiles yet',
+              subtitle: 'Add one to customise controls for a specific app',
+              leading: Icon(Icons.apps_outlined),
+              child: SizedBox(height: 4),
+            )
+          else
+            for (final entry in entries) ...[
+              _ProfileTile(
+                package: entry.key,
+                data: AppProfileData.fromJson(
+                  (entry.value as Map<String, dynamic>?) ?? const {},
+                ),
+                active: controller.activeApp == entry.key,
+                busy: controller.busy,
+                onToggle: (enabled) => controller.saveProfile(
+                  entry.key,
+                  AppProfileData.fromJson(
+                    (entry.value as Map<String, dynamic>?) ?? const {},
+                  ).copyWithEnabled(enabled),
+                ),
+                onEdit: () => _openEditor(context, controller, entry.key),
+                onApply: () => controller.foregroundApp(entry.key),
+                onDelete: () => controller.clearProfile(entry.key),
+              ),
+              const SizedBox(height: 10),
+            ],
+        ];
       },
     );
   }
@@ -265,24 +270,25 @@ class _PresetTile extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final controls = _controlSummary(data);
+    final palette = DashPalette.of(context);
     return SurfaceCard(
       title: name,
       subtitle: controls.isEmpty ? 'No controls set' : controls.join(' · '),
+      leading: const Icon(Icons.tune),
       child: Row(
         children: [
-          const Spacer(),
-          TextButton.icon(
-            onPressed: busy ? null : onApply,
-            icon: const Icon(Icons.play_arrow_outlined),
-            label: const Text('Apply'),
+          Expanded(
+            child: TextButton.icon(
+              onPressed: busy ? null : onApply,
+              icon: const Icon(Icons.play_arrow_outlined, size: 18),
+              label: const Text('Apply'),
+            ),
           ),
-          IconButton(
+          const SizedBox(width: 8),
+          IconButton.filledTonal(
             tooltip: 'Remove preset',
             onPressed: busy ? null : onDelete,
-            icon: Icon(
-              Icons.delete_outline,
-              color: DashPalette.of(context).danger,
-            ),
+            icon: Icon(Icons.delete_outline, color: palette.danger),
           ),
         ],
       ),
@@ -313,38 +319,53 @@ class _ProfileTile extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final palette = DashPalette.of(context);
     final controls = _controlSummary(data);
     return SurfaceCard(
       title: package,
       subtitle: controls.isEmpty ? 'No controls set' : controls.join(' · '),
-      trailing: Switch(value: data.enabled, onChanged: busy ? null : onToggle),
-      child: Row(
+      leading: const Icon(Icons.apps_outlined),
+      trailing: Row(
+        mainAxisSize: MainAxisSize.min,
         children: [
           if (active)
             StatusPill(
               label: 'ACTIVE',
               icon: Icons.play_arrow_outlined,
-              color: DashPalette.of(context).accent,
+              color: palette.accent,
             ),
-          const Spacer(),
+          const SizedBox(width: 8),
+          Switch(value: data.enabled, onChanged: busy ? null : onToggle),
+        ],
+      ),
+      child: Row(
+        children: [
           if (!active)
-            TextButton.icon(
-              onPressed: busy ? null : onApply,
-              icon: const Icon(Icons.play_arrow_outlined),
-              label: const Text('Apply'),
+            Expanded(
+              child: FilledButton.tonalIcon(
+                onPressed: busy ? null : onApply,
+                icon: const Icon(Icons.play_arrow_outlined, size: 18),
+                label: const Text('Apply'),
+              ),
+            )
+          else
+            Expanded(
+              child: Text(
+                'Controls are applied to this app',
+                style: TextStyle(color: palette.muted, fontSize: 12),
+              ),
             ),
+          const SizedBox(width: 8),
           TextButton.icon(
             onPressed: busy ? null : onEdit,
-            icon: const Icon(Icons.edit_outlined),
+            icon: const Icon(Icons.edit_outlined, size: 18),
             label: const Text('Edit'),
           ),
-          IconButton(
+          const SizedBox(width: 4),
+          IconButton.filledTonal(
             tooltip: 'Remove profile',
             onPressed: busy ? null : onDelete,
-            icon: Icon(
-              Icons.delete_outline,
-              color: DashPalette.of(context).danger,
-            ),
+            icon: Icon(Icons.delete_outline, color: palette.danger),
           ),
         ],
       ),
