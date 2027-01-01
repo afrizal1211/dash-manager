@@ -105,6 +105,9 @@ disabled before saving; valid custom charge limits remain unchanged.
 Display overrides require the daemon's display service capability. Colour and
 white-balance choices follow its published modes. Sunlight, Silky, Video, and
 Dolby overrides provide explicit On/Off choices, separate from enabling an override.
+FPSGO overrides require a readable kernel switch state. New drafts use its live
+On/Off value; unavailable overrides must be removed before saving a profile or
+preset. FPSGO controls frame scheduling separately from FPS measurement.
 Search profiles by package name and sort by package or enabled state. Duplicate
 opens a draft for another app; saving a new profile cannot overwrite an existing
 package. Profile actions wrap on narrow screens.

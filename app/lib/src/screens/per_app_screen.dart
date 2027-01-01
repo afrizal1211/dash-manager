@@ -721,7 +721,7 @@ class _ProfileEditorState extends State<_ProfileEditor> {
     _useRefresh = data.refresh != null;
     _refresh = data.refresh ?? _refreshRates().lastOrNull ?? 0;
     _useFpsgo = data.fpsgo != null;
-    _fpsgo = data.fpsgo ?? true;
+    _fpsgo = data.fpsgo ?? widget.controller.fpsgo == 1;
     _useChargeLimit = data.chargeLimit != null;
     _chargeLimit = data.chargeLimit ?? 80;
   }
@@ -906,6 +906,8 @@ class _ProfileEditorState extends State<_ProfileEditor> {
   bool get _chargingSupported =>
       widget.controller.chargingDetail['supported'] == true;
 
+  bool get _fpsgoSupported => const [0, 1].contains(widget.controller.fpsgo);
+
   // The daemon accepts Off or any integer percentage from 50 through 100.
   bool get _validChargeLimit =>
       _chargeLimit == 0 || (_chargeLimit >= 50 && _chargeLimit <= 100);
@@ -933,7 +935,9 @@ class _ProfileEditorState extends State<_ProfileEditor> {
   bool _validateChoices() {
     String? error;
     final memorySteps = frequencySteps(widget.controller.memoryDvfsSteps);
-    if (_useDisplayColor &&
+    if (_useFpsgo && !_fpsgoSupported) {
+      error = 'Select a supported FPSGO switch or disable its override';
+    } else if (_useDisplayColor &&
         !_displayModes('colorModes').contains(_displayColor)) {
       error = 'Select a supported Display colour or disable its override';
     } else if (_useDisplayTemp &&
@@ -1657,11 +1661,19 @@ class _ProfileEditorState extends State<_ProfileEditor> {
                       SwitchListTile(
                         contentPadding: EdgeInsets.zero,
                         title: const Text('FPSGO'),
+                        subtitle: Text(
+                          _fpsgoSupported
+                              ? 'Frame scheduling control, separate from FPS measurement'
+                              : 'FPSGO switch unavailable from daemon',
+                        ),
                         value: _useFpsgo,
-                        onChanged: (value) => setState(() => _useFpsgo = value),
+                        onChanged: _fpsgoSupported || _useFpsgo
+                            ? (value) => setState(() => _useFpsgo = value)
+                            : null,
                       ),
                       if (_useFpsgo)
                         Wrap(
+                          key: const ValueKey('profile-fpsgo'),
                           spacing: 8,
                           children: [
                             for (final (enabled, label) in [
@@ -1671,8 +1683,9 @@ class _ProfileEditorState extends State<_ProfileEditor> {
                               ChoiceChip(
                                 label: Text(label),
                                 selected: _fpsgo == enabled,
-                                onSelected: (_) =>
-                                    setState(() => _fpsgo = enabled),
+                                onSelected: _fpsgoSupported
+                                    ? (_) => setState(() => _fpsgo = enabled)
+                                    : null,
                               ),
                           ],
                         ),

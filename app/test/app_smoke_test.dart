@@ -2642,6 +2642,147 @@ void main() {
     expect(AppProfileData.fromJson(off.toJson()).fpsgo, isFalse);
   });
 
+  for (final state in ['missing', null, -1, 2]) {
+    testWidgets('FPSGO disables unavailable live state $state', (tester) async {
+      mockDaemon(
+        override: (line) {
+          if (line != 'GET settings') return '';
+          final settings = _settings();
+          if (state == 'missing') {
+            settings.remove('fpsgo');
+          } else {
+            settings['fpsgo'] = state;
+          }
+          return 'OK ${jsonEncode(settings)}';
+        },
+      );
+      final controller = makeController();
+      await pumpApp(tester, controller);
+      await tester.tap(find.text('Per-App'));
+      await tester.pumpAndSettle();
+      await tester.ensureVisible(find.text('Add'));
+      await tester.tap(find.text('Add'));
+      await tester.pumpAndSettle();
+      final tile = find.widgetWithText(SwitchListTile, 'FPSGO');
+      await tester.ensureVisible(tile);
+      await tester.pumpAndSettle();
+      expect(tester.widget<SwitchListTile>(tile).onChanged, isNull);
+      expect(find.text('FPSGO switch unavailable from daemon'), findsOneWidget);
+      await tester.tap(find.text('Cancel'));
+      await tester.pumpAndSettle();
+      controller.dispose();
+    });
+  }
+
+  for (final enabled in [false, true]) {
+    testWidgets('FPSGO rejects unavailable saved override $enabled', (
+      tester,
+    ) async {
+      final sent = <String>[];
+      mockDaemon(
+        sent: sent,
+        settings: {'fpsgo': null},
+        profiles: {
+          'com.game': {'enabled': true, 'brightness': 111, 'fpsgo': enabled},
+        },
+      );
+      final controller = makeController();
+      await pumpApp(tester, controller);
+      await tester.tap(find.text('Per-App'));
+      await tester.pumpAndSettle();
+      await tester.ensureVisible(find.text('Edit'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Edit'));
+      await tester.pumpAndSettle();
+      for (final action in ['Save Profile', 'Save as preset']) {
+        await tester.tap(find.text(action));
+        await tester.pumpAndSettle();
+        expect(
+          find.text('Select a supported FPSGO switch or disable its override'),
+          findsOneWidget,
+        );
+      }
+      expect(sent.where((line) => line.startsWith('SET ')), isEmpty);
+      final tile = find.widgetWithText(SwitchListTile, 'FPSGO');
+      await tester.ensureVisible(tile);
+      await tester.pumpAndSettle();
+      final choices = find.descendant(
+        of: find.byKey(const ValueKey('profile-fpsgo')),
+        matching: find.byType(ChoiceChip),
+      );
+      expect(choices, findsNWidgets(2));
+      for (final chip in tester.widgetList<ChoiceChip>(choices)) {
+        expect(chip.onSelected, isNull);
+      }
+      await tester.tap(tile);
+      await tester.pumpAndSettle();
+      expect(tester.widget<SwitchListTile>(tile).onChanged, isNull);
+      await tester.tap(find.text('Save Profile'));
+      await tester.pumpAndSettle();
+      final write = sent.singleWhere(
+        (line) => line.startsWith('SET app.profile '),
+      );
+      expect(
+        jsonDecode(write.substring('SET app.profile '.length))['profile'],
+        {'enabled': true, 'brightness': 111},
+      );
+      controller.dispose();
+    });
+
+    testWidgets(
+      'FPSGO initializes from live switch $enabled and saves choice',
+      (tester) async {
+        final sent = <String>[];
+        mockDaemon(sent: sent, settings: {'fpsgo': enabled ? 1 : 0});
+        final controller = makeController();
+        await pumpApp(tester, controller);
+        await tester.tap(find.text('Per-App'));
+        await tester.pumpAndSettle();
+        await tester.ensureVisible(find.text('Add'));
+        await tester.tap(find.text('Add'));
+        await tester.pumpAndSettle();
+        await tester.enterText(find.byType(TextField).first, 'com.game');
+        FocusManager.instance.primaryFocus?.unfocus();
+        await tester.pumpAndSettle();
+        tester.view.physicalSize = const Size(320, 640);
+        tester.view.devicePixelRatio = 1;
+        addTearDown(tester.view.resetPhysicalSize);
+        addTearDown(tester.view.resetDevicePixelRatio);
+        await tester.pumpAndSettle();
+        final tile = find.widgetWithText(SwitchListTile, 'FPSGO');
+        await tester.ensureVisible(tile);
+        await tester.pumpAndSettle();
+        await tester.tap(tile);
+        await tester.pumpAndSettle();
+        final group = find.byKey(const ValueKey('profile-fpsgo'));
+        final initial = find.descendant(
+          of: group,
+          matching: find.widgetWithText(ChoiceChip, enabled ? 'On' : 'Off'),
+        );
+        expect(tester.widget<ChoiceChip>(initial).selected, isTrue);
+        final opposite = find.descendant(
+          of: group,
+          matching: find.widgetWithText(ChoiceChip, enabled ? 'Off' : 'On'),
+        );
+        await tester.ensureVisible(opposite);
+        await tester.pumpAndSettle();
+        await tester.tap(opposite);
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Save Profile'));
+        await tester.pumpAndSettle();
+        final write = sent.singleWhere(
+          (line) => line.startsWith('SET app.profile '),
+        );
+        expect(
+          jsonDecode(write.substring('SET app.profile '.length))['profile'],
+          {'enabled': true, 'fpsgo': !enabled},
+        );
+        expect(tester.takeException(), isNull);
+        controller.dispose();
+      },
+    );
+  }
+
   testWidgets('the per-app editor saves the fpsgo switch', (tester) async {
     final sent = <String>[];
     mockDaemon(sent: sent);

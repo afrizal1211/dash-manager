@@ -507,3 +507,33 @@ and returning Home leaves no active profile or owned controls.
 
 ![Overview GPU clock on MT6991](verification-2027-01-02/gpu-overview.jpg)
 ![Live Monitor GPU clock on MT6991](verification-2027-01-02/gpu-monitor.jpg)
+
+### M3 FPSGO override availability — 2027-01-02
+
+The Per-App editor previously exposed FPSGO regardless of whether its switch
+was readable, and new drafts always selected On. The editor now requires a
+published live state of 0 or 1. New drafts start from that live state. Missing
+or invalid states disable new overrides and On/Off choices; an existing
+unavailable override can still be removed. Profile and preset saves reject
+unavailable FPSGO overrides before sending a write. The description identifies
+FPSGO as a frame scheduling control, separate from FPS measurement.
+
+Eight focused checks cover missing, null, and invalid states, removing both
+saved boolean values, rejection before profile/preset writes, and live-state
+defaults with exact boolean saves at 320 × 640 logical pixels. All 145 Flutter
+tests pass without warnings. Static analysis, formatting, and diff checks pass.
+The ARM64 release APK builds in 21.2 seconds under a 5 GiB memory limit,
+4 GiB memory pressure threshold, and 200% CPU quota.
+
+The APK is installed on MT6991. The device publishes FPSGO enabled, and a new
+draft selects On when its override is enabled. Selecting Off changes only
+the draft; the kernel switch remains enabled. Cancel preserves every reported
+daemon setting and the profile file SHA-256
+`819fc8938448f5ff5e41f75c99ea1b798dc7450d49291a48585474fa0a47b9e6`.
+Unavailable-switch behavior is covered by widget tests without altering kernel
+node availability on the device.
+
+![Per-App FPSGO draft on MT6991](verification-2027-01-02/profile-fpsgo.jpg)
+
+M3 remains in progress: remaining advanced controls and device import/export
+of nonempty entries still need verification.
