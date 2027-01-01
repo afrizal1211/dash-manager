@@ -166,3 +166,13 @@ Per-App GPU/CPU governor and UFS scheduler controls now use only choices publish
 Validation: all 67 Flutter tests pass, including unavailable-choice controls, rejection before writes, and successful saving after removing each unsupported override. Static analysis and formatting pass. The ARM64 release builds in 19.4 seconds under a 5 GiB memory limit, 4 GiB memory pressure threshold, and 200% CPU quota. Installation on MT6991 succeeds. The live CPU policy0 menu matches all five kernel-published governors: sugov_ext, conservative, powersave, performance, and schedutil. The editor was canceled without saving; rotation remains free.
 
 This completes issue 0002 for governor/scheduler choices. Frequency fallback handling, other capability-dependent controls, richer application identity, profile search/sort/duplicate, and preset previews remain pending. Full M3 and M7 acceptance are not complete.
+
+### Automatic Per-App activation clarity — 2027-01-02
+
+The profile editor now uses **Save Profile**. The optional manual action is named **Apply now**. The context card and enable switch explain that enabled profiles activate when their app opens, provided Accessibility and the daemon are available. Detected packages are displayed separately from the daemon's active profile.
+
+The native Accessibility service remains responsible for automatic activation. Flutter now refreshes state after the native event rather than sending a second foreground command. Native events are published after the daemon replies. This removes duplicate profile application while Dash Manager is open.
+
+Validation: all 68 Flutter tests pass and static analysis is clean. Regression checks cover saving without an explicit foreground command, optional manual application, and a native event refreshing detected context without issuing another action. On the connected MT6991 device, Dash Manager Accessibility is disabled; end-to-end automatic game activation therefore remains unverified. No Accessibility setting or hardware profile was changed during this check.
+
+The ARM64 release builds in 44.3 seconds under the existing 5 GiB memory and 200% CPU limits, installs successfully, and shows the automatic-activation explanation and Save Profile action on MT6991. The editor was canceled without saving.

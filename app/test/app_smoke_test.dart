@@ -533,7 +533,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Edit com.game'), findsOneWidget);
 
-    await tester.tap(find.text('Save & apply'));
+    await tester.tap(find.text('Save Profile'));
     await tester.pumpAndSettle();
 
     final profileWrite = sent.where(
@@ -563,6 +563,10 @@ void main() {
       'governor': 'powersave',
       'range': [300000, 900000],
     });
+    expect(
+      sent.where((line) => line.startsWith('ACTION app.foreground ')),
+      isEmpty,
+    );
     controller.dispose();
   });
 
@@ -591,7 +595,7 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(find.text('Edit'));
       await tester.pumpAndSettle();
-      await tester.tap(find.text('Save & apply'));
+      await tester.tap(find.text('Save Profile'));
       await tester.pumpAndSettle();
       expect(
         find
@@ -619,7 +623,7 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(override);
       await tester.pumpAndSettle();
-      await tester.tap(find.text('Save & apply'));
+      await tester.tap(find.text('Save Profile'));
       await tester.pumpAndSettle();
       final write = sent.singleWhere(
         (line) => line.startsWith('SET app.profile '),
@@ -697,7 +701,7 @@ void main() {
     await tester.tap(find.text('General'));
     await tester.pumpAndSettle();
     expect(find.text('Package').hitTestable(), findsNothing);
-    expect(find.text('Save & apply').hitTestable(), findsOneWidget);
+    expect(find.text('Save Profile').hitTestable(), findsOneWidget);
     await tester.tap(find.text('Cancel'));
     await tester.pumpAndSettle();
     expect(sent.where((line) => line.startsWith('SET app.profile ')), isEmpty);
@@ -769,7 +773,44 @@ void main() {
     controller.dispose();
   });
 
-  testWidgets('Apply sends the foreground action manually', (tester) async {
+  testWidgets('native foreground event refreshes without applying again', (
+    tester,
+  ) async {
+    const channel = MethodChannel('dash_manager/foreground');
+    final messenger =
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(channel, (_) async => null);
+    addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+    final sent = <String>[];
+    mockDaemon(sent: sent);
+    final controller = makeController();
+    await pumpApp(tester, controller);
+    sent.clear();
+    tester.binding.channelBuffers.push(
+      channel.name,
+      const StandardMethodCodec().encodeSuccessEnvelope('com.game'),
+      (_) {},
+    );
+    await tester.pumpAndSettle();
+    expect(controller.foregroundPackage, 'com.game');
+    expect(sent, contains('GET settings'));
+    expect(sent.where((line) => line.startsWith('ACTION ')), isEmpty);
+    expect(controller.busy, isFalse);
+    await tester.tap(find.text('Per-App'));
+    await tester.pumpAndSettle();
+    expect(find.text('com.game'), findsOneWidget);
+    expect(find.text('DETECTED'), findsOneWidget);
+    expect(
+      find.textContaining('profiles activate automatically'),
+      findsOneWidget,
+    );
+    await tester.pumpWidget(const SizedBox.shrink());
+    controller.dispose();
+  });
+
+  testWidgets('Apply now sends the foreground action only when requested', (
+    tester,
+  ) async {
     final sent = <String>[];
     mockDaemon(
       sent: sent,
@@ -782,7 +823,7 @@ void main() {
 
     await tester.tap(find.text('Per-App'));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Apply'));
+    await tester.tap(find.text('Apply now'));
     await tester.pumpAndSettle();
     expect(sent, contains('ACTION app.foreground com.game'));
     controller.dispose();
@@ -803,14 +844,16 @@ void main() {
 
     await tester.enterText(find.byType(TextField).first, 'com.game');
     final switches = find.byType(Switch);
-    // Dialog order: enable, GPU profile, GPU range, GPU governor, CPU governor,
+    // Editor order: enable, GPU profile, GPU range, GPU governor, CPU governor,
     // CPU range, cores online, UFS scheduler, brightness, swappiness.
+    await tester.ensureVisible(switches.at(1));
     await tester.tap(switches.at(1)); // GPU profile
     await tester.pumpAndSettle();
+    await tester.ensureVisible(switches.at(2));
     await tester.tap(switches.at(2)); // GPU range clears GPU profile
     await tester.pumpAndSettle();
 
-    await tester.tap(find.text('Save & apply'));
+    await tester.tap(find.text('Save Profile'));
     await tester.pumpAndSettle();
 
     final writes = sent.where((line) => line.startsWith('SET app.profile '));
@@ -913,7 +956,7 @@ void main() {
     await tester.tap(cpu0Switch);
     await tester.pumpAndSettle();
 
-    await tester.tap(find.text('Save & apply'));
+    await tester.tap(find.text('Save Profile'));
     await tester.pumpAndSettle();
 
     final writes = sent.where((line) => line.startsWith('SET app.profile '));
@@ -1144,7 +1187,7 @@ void main() {
     await tester.tap(find.widgetWithText(ChoiceChip, 'Off'));
     await tester.pumpAndSettle();
 
-    await tester.tap(find.text('Save & apply'));
+    await tester.tap(find.text('Save Profile'));
     await tester.pumpAndSettle();
 
     final writes = sent.where((line) => line.startsWith('SET app.profile '));
@@ -1360,7 +1403,7 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(chip);
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Save & apply'));
+    await tester.tap(find.text('Save Profile'));
     await tester.pumpAndSettle();
 
     final write = sent.firstWhere(
@@ -1557,7 +1600,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Max 339 MHz'), findsOneWidget);
 
-    await tester.tap(find.text('Save & apply'));
+    await tester.tap(find.text('Save Profile'));
     await tester.pumpAndSettle();
 
     final writes = sent.where((line) => line.startsWith('SET app.profile '));

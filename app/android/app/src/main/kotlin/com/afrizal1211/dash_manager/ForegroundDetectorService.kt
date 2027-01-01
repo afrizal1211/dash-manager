@@ -41,7 +41,6 @@ class ForegroundDetectorService : AccessibilityService() {
 
         fun publish(packageName: String) {
             lastPackage = packageName
-            listener?.invoke(packageName)
             if (packageName == lastSent) return
             lastSent = packageName
             worker.execute {
@@ -50,6 +49,8 @@ class ForegroundDetectorService : AccessibilityService() {
                     // Let the next event retry instead of suppressing it.
                     if (lastSent == packageName) lastSent = null
                 }
+                // Publish after the daemon replies so Flutter reads the new state.
+                listener?.invoke(packageName)
             }
         }
     }

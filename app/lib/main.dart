@@ -81,7 +81,9 @@ class _DashManagerAppState extends State<DashManagerApp> {
         .listen((event) {
           final package = event as String?;
           if (package != null && package.isNotEmpty) {
-            widget.controller.foregroundApp(package);
+            // Android handles profile activation before publishing this event.
+            widget.controller.foregroundPackage = package;
+            widget.controller.refresh();
           }
         }, onError: (_) {});
   }

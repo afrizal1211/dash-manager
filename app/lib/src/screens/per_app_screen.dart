@@ -56,12 +56,13 @@ class PerAppScreen extends StatelessWidget {
           const SectionHeader(title: 'CONTEXT'),
           SurfaceCard(
             title: 'Foreground app',
-            subtitle: 'Enabled via Accessibility service in Android settings',
+            subtitle:
+                'Enabled profiles activate automatically when their app opens. Requires Accessibility and a running daemon.',
             leading: const Icon(Icons.apps_outlined),
-            trailing: controller.activeApp == null
+            trailing: controller.foregroundPackage == null
                 ? null
                 : StatusPill(
-                    label: 'ACTIVE',
+                    label: 'DETECTED',
                     icon: Icons.play_arrow_outlined,
                     color: palette.accent,
                   ),
@@ -69,9 +70,9 @@ class PerAppScreen extends StatelessWidget {
               children: [
                 Expanded(
                   child: Text(
-                    controller.activeApp ?? 'none',
+                    controller.foregroundPackage ?? 'No app detected yet',
                     style: TextStyle(
-                      color: controller.activeApp == null
+                      color: controller.foregroundPackage == null
                           ? palette.muted
                           : palette.text,
                       fontWeight: FontWeight.w600,
@@ -345,7 +346,7 @@ class _ProfileTile extends StatelessWidget {
               child: FilledButton.tonalIcon(
                 onPressed: busy ? null : onApply,
                 icon: const Icon(Icons.play_arrow_outlined, size: 18),
-                label: const Text('Apply'),
+                label: const Text('Apply now'),
               ),
             )
           else
@@ -803,6 +804,9 @@ class _ProfileEditorState extends State<_ProfileEditor> {
                       SwitchListTile(
                         contentPadding: EdgeInsets.zero,
                         title: const Text('Enable profile'),
+                        subtitle: const Text(
+                          'Activate automatically when this app opens',
+                        ),
                         value: _enabled,
                         onChanged: (value) => setState(() => _enabled = value),
                       ),
@@ -1295,7 +1299,7 @@ class _ProfileEditorState extends State<_ProfileEditor> {
                   ),
                   FilledButton(
                     onPressed: widget.controller.busy ? null : _save,
-                    child: const Text('Save & apply'),
+                    child: const Text('Save Profile'),
                   ),
                 ],
               ),
