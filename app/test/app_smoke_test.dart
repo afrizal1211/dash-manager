@@ -1175,6 +1175,8 @@ void main() {
   );
 
   for (final entry in <String, Map<String, dynamic>>{
+    'Touch report rate': {'touch': 480},
+    'Refresh rate': {'refresh': 144},
     'Memory DVFS range': {
       'memory_dvfs': [754000000, 9990000000],
     },
@@ -1260,11 +1262,148 @@ void main() {
     });
   }
 
+  for (final existing in [false, true]) {
+    testWidgets('profile uses published touch and refresh rates: $existing', (
+      tester,
+    ) async {
+      final sent = <String>[];
+      mockDaemon(
+        sent: sent,
+        profiles: existing
+            ? {
+                'com.game': {'enabled': true, 'touch': 165, 'refresh': 48},
+              }
+            : {},
+        override: (line) => switch (line) {
+          'GET touch' =>
+            'OK ${jsonEncode({
+              ..._touch(),
+              'rates': [165, 75, 75, 0],
+            })}',
+          'GET resolution' =>
+            'OK ${jsonEncode({
+              ..._resolution(),
+              'rates': [144, 48, 48, -1],
+            })}',
+          _ => '',
+        },
+      );
+      final controller = makeController();
+      await pumpApp(tester, controller);
+      await tester.tap(find.text('Per-App'));
+      await tester.pumpAndSettle();
+      final action = find.text(existing ? 'Edit' : 'Add');
+      await tester.ensureVisible(action);
+      await tester.pumpAndSettle();
+      await tester.tap(action);
+      await tester.pumpAndSettle();
+      if (!existing) {
+        await tester.enterText(find.byType(TextField).first, 'com.game');
+        FocusManager.instance.primaryFocus?.unfocus();
+        await tester.pumpAndSettle();
+      }
+      for (final title in ['Touch report rate', 'Refresh rate']) {
+        final tile = find.widgetWithText(SwitchListTile, title);
+        final toggle = find.descendant(of: tile, matching: find.byType(Switch));
+        await tester.scrollUntilVisible(
+          toggle,
+          200,
+          scrollable: find.byType(Scrollable).last,
+        );
+        await tester.ensureVisible(toggle);
+        await tester.pumpAndSettle();
+        if (!existing) {
+          await tester.tap(toggle);
+          await tester.pumpAndSettle();
+        }
+        final touch = title == 'Touch report rate';
+        for (final hz in touch ? [75, 165] : [48, 144]) {
+          final chip = find.widgetWithText(ChoiceChip, '$hz Hz');
+          expect(chip, findsOneWidget);
+          expect(
+            tester.widget<ChoiceChip>(chip).selected,
+            hz == (touch ? (existing ? 165 : 75) : (existing ? 48 : 144)),
+          );
+        }
+      }
+      await tester.tap(find.text('Save Profile'));
+      await tester.pumpAndSettle();
+      final write = sent.singleWhere(
+        (line) => line.startsWith('SET app.profile '),
+      );
+      expect(
+        jsonDecode(write.substring('SET app.profile '.length))['profile'],
+        {
+          'enabled': true,
+          'touch': existing ? 165 : 75,
+          'refresh': existing ? 48 : 144,
+        },
+      );
+      expect(tester.takeException(), isNull);
+      controller.dispose();
+    });
+  }
+
+  testWidgets('unsupported touch hardware blocks a stored override', (
+    tester,
+  ) async {
+    final sent = <String>[];
+    mockDaemon(
+      sent: sent,
+      profiles: {
+        'com.game': {'enabled': true, 'touch': 120},
+      },
+      override: (line) => line == 'GET touch'
+          ? 'OK ${jsonEncode({..._touch(), 'supported': false})}'
+          : '',
+    );
+    final controller = makeController();
+    await pumpApp(tester, controller);
+    await tester.tap(find.text('Per-App'));
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(find.text('Edit'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Edit'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Save Profile'));
+    await tester.pumpAndSettle();
+    expect(
+      find.textContaining('Select a supported Touch report rate'),
+      findsOneWidget,
+    );
+    expect(sent.where((line) => line.startsWith('SET app.profile ')), isEmpty);
+    final tile = find.widgetWithText(SwitchListTile, 'Touch report rate');
+    await tester.ensureVisible(tile);
+    await tester.pumpAndSettle();
+    expect(tester.widget<SwitchListTile>(tile).onChanged, isNotNull);
+    await tester.tap(tile);
+    await tester.pumpAndSettle();
+    expect(tester.widget<SwitchListTile>(tile).onChanged, isNull);
+    await tester.tap(find.text('Save Profile'));
+    await tester.pumpAndSettle();
+    final write = sent.singleWhere(
+      (line) => line.startsWith('SET app.profile '),
+    );
+    expect(jsonDecode(write.substring('SET app.profile '.length))['profile'], {
+      'enabled': true,
+    });
+    controller.dispose();
+  });
+
   testWidgets('profile disables overrides when kernel publishes no choices', (
     tester,
   ) async {
     mockDaemon(
       override: (line) {
+        if (line == 'GET touch') {
+          return 'OK ${jsonEncode({
+            ..._touch(),
+            'rates': [0, -1],
+          })}';
+        }
+        if (line == 'GET resolution') {
+          return 'OK ${jsonEncode({..._resolution(), 'rates': []})}';
+        }
         if (line == 'GET memory') {
           return 'OK ${jsonEncode({..._memory(), 'dvfsSteps': []})}';
         }
@@ -1312,6 +1451,8 @@ void main() {
       'CPU policy7 range',
       'UFS I/O scheduler',
       'Memory DVFS',
+      'Touch report rate',
+      'Refresh rate',
     ]) {
       final tile = find.widgetWithText(SwitchListTile, title);
       expect(tester.widget<SwitchListTile>(tile).onChanged, isNull);

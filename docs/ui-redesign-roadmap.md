@@ -321,3 +321,32 @@ this increment are tested through mocked transport, not device hardware writes.
 M3 remains in progress. Other capability-dependent controls and actual device
 import and automatic game activation still require verification. M4–M7 remain
 subject to their existing gates.
+
+### M3 device-published touch and refresh overrides — 2027-01-02
+
+Per-App touch rates now come from the daemon and require supported touch
+hardware. Refresh rates use the panel's published modes without invented
+fallbacks. Both lists discard nonpositive and duplicate entries. New overrides
+are disabled when choices are unavailable. Existing unsupported values remain
+visible for correction or removal, and both Save Profile and Save as preset
+reject them before sending a write. Valid saved rates remain unchanged.
+New touch overrides start at the lowest published rate; refresh overrides start
+at the highest. These defaults affect only an explicitly enabled draft override.
+
+A regression reproduced acceptance of an unsupported 144 Hz profile before the
+fix. All 100 Flutter tests now pass without warnings, including arbitrary
+published rates, exact saved-rate round trips, invalid-rate rejection, missing
+tables, unsupported touch hardware, and removal of unsupported overrides.
+Static analysis, formatting, and diff checks pass. The ARM64 release build
+succeeds in 23.2 seconds under a 5 GB memory limit and 200% CPU quota.
+
+The APK installs on MT6991. Device verification shows touch choices of 120 Hz,
+240 Hz, and 1000 Hz Output, plus panel refresh modes of 30, 60, 90, and 120 Hz.
+Enabling both draft overrides selects 120 Hz touch and 120 Hz refresh. Cancel
+discards the draft; the stored profile file hash remains unchanged. No profile
+save or hardware tuning write was performed during this device check.
+
+![Device-published profile rates on MT6991](verification-2027-01-02/profile-device-rates.jpg)
+
+M3 remains in progress. Other advanced capability-dependent controls, actual
+device import, and automatic game activation still require verification.

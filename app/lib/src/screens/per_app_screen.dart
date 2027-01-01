@@ -686,7 +686,7 @@ class _ProfileEditorState extends State<_ProfileEditor> {
     _bypassEnabled = data.bypass?.enabled ?? false;
     _bypassThreshold = data.bypass?.threshold ?? 80;
     _useTouch = data.touch != null;
-    _touch = data.touch ?? 240;
+    _touch = data.touch ?? _touchRates().firstOrNull ?? 0;
     _useDisplayColor = data.displayColor != null;
     _displayColor = data.displayColor ?? 0;
     _useDisplayTemp = data.displayTemp != null;
@@ -704,7 +704,7 @@ class _ProfileEditorState extends State<_ProfileEditor> {
     _memoryMin = data.memoryDvfs?.first ?? memorySteps.firstOrNull ?? 0;
     _memoryMax = data.memoryDvfs?.last ?? memorySteps.lastOrNull ?? 0;
     _useRefresh = data.refresh != null;
-    _refresh = data.refresh ?? 120;
+    _refresh = data.refresh ?? _refreshRates().lastOrNull ?? 0;
     _useFpsgo = data.fpsgo != null;
     _fpsgo = data.fpsgo ?? true;
     _useChargeLimit = data.chargeLimit != null;
@@ -865,10 +865,26 @@ class _ProfileEditorState extends State<_ProfileEditor> {
     chargeLimit: _useChargeLimit ? _chargeLimit : null,
   );
 
+  List<int> _touchRates() => widget.controller.touchSupported
+      ? frequencySteps(
+          (widget.controller.touchDetail['rates'] as List?)
+                  ?.whereType<num>()
+                  .map((value) => value.toInt())
+                  .toList() ??
+              const <int>[],
+        )
+      : const [];
+
+  List<int> _refreshRates() => frequencySteps(widget.controller.refreshRates);
+
   bool _validateChoices() {
     String? error;
     final memorySteps = frequencySteps(widget.controller.memoryDvfsSteps);
-    if (_useMemoryDvfs &&
+    if (_useTouch && !_touchRates().contains(_touch)) {
+      error = 'Select a supported Touch report rate or disable its override';
+    } else if (_useRefresh && !_refreshRates().contains(_refresh)) {
+      error = 'Select a supported Refresh rate or disable its override';
+    } else if (_useMemoryDvfs &&
         (!memorySteps.contains(_memoryMin) ||
             !memorySteps.contains(_memoryMax) ||
             _memoryMin > _memoryMax)) {
@@ -1415,14 +1431,26 @@ class _ProfileEditorState extends State<_ProfileEditor> {
                       SwitchListTile(
                         contentPadding: EdgeInsets.zero,
                         title: const Text('Touch report rate'),
+                        subtitle: _touchRates().isEmpty
+                            ? const Text('Touch rates unavailable from device')
+                            : _useTouch && !_touchRates().contains(_touch)
+                            ? Text('Saved rate unavailable: $_touch Hz')
+                            : null,
                         value: _useTouch,
-                        onChanged: (value) => setState(() => _useTouch = value),
+                        onChanged: _touchRates().isEmpty && !_useTouch
+                            ? null
+                            : (value) => setState(() {
+                                _useTouch = value;
+                                if (value && !_touchRates().contains(_touch)) {
+                                  _touch = _touchRates().first;
+                                }
+                              }),
                       ),
                       if (_useTouch)
                         Wrap(
                           spacing: 8,
                           children: [
-                            for (final hz in [120, 240, 1000])
+                            for (final hz in _touchRates())
                               ChoiceChip(
                                 label: Text(touchRateLabel(hz)),
                                 selected: _touch == hz,
@@ -1456,18 +1484,27 @@ class _ProfileEditorState extends State<_ProfileEditor> {
                       SwitchListTile(
                         contentPadding: EdgeInsets.zero,
                         title: const Text('Refresh rate'),
+                        subtitle: _refreshRates().isEmpty
+                            ? const Text('Refresh rates unavailable from panel')
+                            : _useRefresh && !_refreshRates().contains(_refresh)
+                            ? Text('Saved rate unavailable: $_refresh Hz')
+                            : null,
                         value: _useRefresh,
-                        onChanged: (value) =>
-                            setState(() => _useRefresh = value),
+                        onChanged: _refreshRates().isEmpty && !_useRefresh
+                            ? null
+                            : (value) => setState(() {
+                                _useRefresh = value;
+                                if (value &&
+                                    !_refreshRates().contains(_refresh)) {
+                                  _refresh = _refreshRates().last;
+                                }
+                              }),
                       ),
                       if (_useRefresh)
                         Wrap(
                           spacing: 8,
                           children: [
-                            for (final hz
-                                in widget.controller.refreshRates.isEmpty
-                                    ? const [60, 90, 120]
-                                    : widget.controller.refreshRates)
+                            for (final hz in _refreshRates())
                               ChoiceChip(
                                 label: Text('$hz Hz'),
                                 selected: _refresh == hz,

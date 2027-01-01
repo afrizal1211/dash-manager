@@ -88,6 +88,9 @@ Per-App editing now uses a dedicated page with expandable sections and persisten
 Governor and UFS scheduler overrides use kernel-published choices. Unsupported saved values must be corrected or disabled before saving a profile or preset.
 CPU/GPU and Memory DVFS ranges also require published frequency steps. Missing tables disable
 range controls; unsupported saved ranges must be corrected or disabled.
+Per-App touch and refresh rates also use device-published choices. Missing rates
+disable new overrides; unsupported saved rates must be corrected or disabled
+before saving a profile or preset.
 Search profiles by package name and sort by package or enabled state. Duplicate
 opens a draft for another app; saving a new profile cannot overwrite an existing
 package. Profile actions wrap on narrow screens.
