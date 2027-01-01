@@ -15,6 +15,16 @@ import java.util.concurrent.Executors
  * process by UID, exactly like the Flutter transport.
  */
 class ForegroundDetectorService : AccessibilityService() {
+    override fun onServiceConnected() {
+        super.onServiceConnected()
+        connected = true
+    }
+
+    override fun onDestroy() {
+        connected = false
+        super.onDestroy()
+    }
+
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
         val type = event?.eventType ?: return
         if (type != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) return
@@ -26,6 +36,9 @@ class ForegroundDetectorService : AccessibilityService() {
     override fun onInterrupt() = Unit
 
     companion object {
+        @Volatile
+        var connected = false
+
         @Volatile
         var listener: ((String) -> Unit)? = null
 

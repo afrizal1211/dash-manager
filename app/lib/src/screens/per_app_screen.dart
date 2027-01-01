@@ -8,6 +8,7 @@ import 'package:flutter/services.dart';
 
 import '../controller.dart';
 import '../ui.dart';
+import 'foreground_access_card.dart';
 import 'tuning_screen.dart';
 import 'touch_screen.dart';
 
@@ -54,6 +55,8 @@ class PerAppScreen extends StatelessWidget {
         final palette = DashPalette.of(context);
         return [
           const SectionHeader(title: 'CONTEXT'),
+          const ForegroundAccessCard(),
+          const SizedBox(height: 12),
           SurfaceCard(
             title: 'Foreground app',
             subtitle:

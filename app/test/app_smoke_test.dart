@@ -529,6 +529,8 @@ void main() {
     expect(find.text('com.game'), findsWidgets);
     expect(find.textContaining('Swappiness 60'), findsOneWidget);
 
+    await tester.scrollUntilVisible(find.text('Edit'), 180);
+    await tester.pumpAndSettle();
     await tester.tap(find.text('Edit'));
     await tester.pumpAndSettle();
     expect(find.text('Edit com.game'), findsOneWidget);
@@ -592,6 +594,8 @@ void main() {
       final controller = makeController();
       await pumpApp(tester, controller);
       await tester.tap(find.text('Per-App'));
+      await tester.pumpAndSettle();
+      await tester.scrollUntilVisible(find.text('Edit'), 180);
       await tester.pumpAndSettle();
       await tester.tap(find.text('Edit'));
       await tester.pumpAndSettle();
@@ -661,6 +665,8 @@ void main() {
     await pumpApp(tester, controller);
     await tester.tap(find.text('Per-App'));
     await tester.pumpAndSettle();
+    await tester.scrollUntilVisible(find.text('Add'), 180);
+    await tester.pumpAndSettle();
     await tester.tap(find.text('Add'));
     await tester.pumpAndSettle();
     for (final title in [
@@ -689,6 +695,8 @@ void main() {
     final controller = makeController();
     await pumpApp(tester, controller);
     await tester.tap(find.text('Per-App'));
+    await tester.pumpAndSettle();
+    await tester.scrollUntilVisible(find.text('Add'), 180);
     await tester.pumpAndSettle();
     await tester.tap(find.text('Add'));
     await tester.pumpAndSettle();
@@ -731,10 +739,17 @@ void main() {
     expect(find.text('Global presets (1)'), findsOneWidget);
     expect(find.textContaining('FPSGO off'), findsOneWidget);
 
+    await tester.scrollUntilVisible(
+      find.widgetWithText(TextButton, 'Apply'),
+      180,
+    );
+    await tester.pumpAndSettle();
     await tester.tap(find.widgetWithText(TextButton, 'Apply'));
     await tester.pumpAndSettle();
     expect(sent, contains('ACTION preset.apply gaming'));
 
+    await tester.scrollUntilVisible(find.text('Release preset controls'), 180);
+    await tester.pumpAndSettle();
     await tester.tap(find.text('Release preset controls'));
     await tester.pumpAndSettle();
     expect(sent, contains('ACTION preset.release'));
@@ -754,6 +769,8 @@ void main() {
     await pumpApp(tester, controller);
 
     await tester.tap(find.text('Per-App'));
+    await tester.pumpAndSettle();
+    await tester.scrollUntilVisible(find.text('Add'), 180);
     await tester.pumpAndSettle();
     await tester.tap(find.text('Add'));
     await tester.pumpAndSettle();
@@ -823,6 +840,8 @@ void main() {
 
     await tester.tap(find.text('Per-App'));
     await tester.pumpAndSettle();
+    await tester.scrollUntilVisible(find.text('Apply now'), 180);
+    await tester.pumpAndSettle();
     await tester.tap(find.text('Apply now'));
     await tester.pumpAndSettle();
     expect(sent, contains('ACTION app.foreground com.game'));
@@ -838,6 +857,8 @@ void main() {
     await pumpApp(tester, controller);
 
     await tester.tap(find.text('Per-App'));
+    await tester.pumpAndSettle();
+    await tester.scrollUntilVisible(find.text('Add'), 180);
     await tester.pumpAndSettle();
     await tester.tap(find.text('Add'));
     await tester.pumpAndSettle();
@@ -933,6 +954,8 @@ void main() {
     await pumpApp(tester, controller);
 
     await tester.tap(find.text('Per-App'));
+    await tester.pumpAndSettle();
+    await tester.scrollUntilVisible(find.text('Add'), 180);
     await tester.pumpAndSettle();
     await tester.tap(find.text('Add'));
     await tester.pumpAndSettle();
@@ -1165,6 +1188,8 @@ void main() {
 
     await tester.tap(find.text('Per-App'));
     await tester.pumpAndSettle();
+    await tester.scrollUntilVisible(find.text('Add'), 180);
+    await tester.pumpAndSettle();
     await tester.tap(find.text('Add'));
     await tester.pumpAndSettle();
 
@@ -1375,6 +1400,8 @@ void main() {
 
     await tester.tap(find.text('Per-App'));
     await tester.pumpAndSettle();
+    await tester.scrollUntilVisible(find.text('Add'), 180);
+    await tester.pumpAndSettle();
     await tester.tap(find.text('Add'));
     await tester.pumpAndSettle();
     await tester.enterText(find.byType(TextField).first, 'com.game');
@@ -1549,6 +1576,8 @@ void main() {
 
     await tester.tap(find.text('Per-App'));
     await tester.pumpAndSettle();
+    await tester.scrollUntilVisible(find.text('Add'), 180);
+    await tester.pumpAndSettle();
     await tester.tap(find.text('Add'));
     await tester.pumpAndSettle();
 
@@ -1658,6 +1687,8 @@ void main() {
     await pumpApp(tester, controller);
 
     await tester.tap(find.text('Per-App'));
+    await tester.pumpAndSettle();
+    await tester.scrollUntilVisible(find.text('Edit'), 180);
     await tester.pumpAndSettle();
     await tester.tap(find.text('Edit'));
     await tester.pumpAndSettle();

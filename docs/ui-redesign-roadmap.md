@@ -176,3 +176,11 @@ The native Accessibility service remains responsible for automatic activation. F
 Validation: all 68 Flutter tests pass and static analysis is clean. Regression checks cover saving without an explicit foreground command, optional manual application, and a native event refreshing detected context without issuing another action. On the connected MT6991 device, Dash Manager Accessibility is disabled; end-to-end automatic game activation therefore remains unverified. No Accessibility setting or hardware profile was changed during this check.
 
 The ARM64 release builds in 44.3 seconds under the existing 5 GiB memory and 200% CPU limits, installs successfully, and shows the automatic-activation explanation and Save Profile action on MT6991. The editor was canceled without saving.
+
+### Per-App Accessibility status — 2027-01-02
+
+The Per-App context now reads Android Accessibility access and distinguishes disabled access, an enabled service awaiting connection, a connected service, and unavailable status. Its expandable access row opens Android Accessibility settings and provides a manual status check. Returning to Dash Manager refreshes the status automatically. These controls do not change permissions or apply a profile.
+
+Validation: all 70 Flutter tests and static analysis pass. Regression coverage checks disabled, waiting, and connected states, refresh after resume, and a platform failure when opening settings. Existing profile tests scroll controls into view before tapping. The ARM64 release builds in 39.7 seconds under the existing 5 GiB memory limit and 200% CPU quota and installs successfully on MT6991.
+
+Accessibility is now enabled on the connected device. Device inspection confirms the waiting state during service reconnection, the connected state after checking status, the Android settings shortcut, and the connected state after returning to the app. The enabled-service setting was unchanged during verification. No profile was manually applied or saved. End-to-end automatic game profile activation and full M3/M7 acceptance remain unverified.

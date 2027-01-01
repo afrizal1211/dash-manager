@@ -139,6 +139,9 @@ verification and remaining device checks.
 3. Open Dash Manager and enable its Accessibility service in Android Settings
    so foreground app changes reach the daemon (required for automatic per-app
    profiles).
+   The **Per-App** context shows the current access and service connection.
+   Expand **Automatic activation access** for **Accessibility settings** or
+   **Check status**. Status also refreshes when returning to the app.
 4. Create an enabled per-app profile in the **Per-App** tab and tap **Save Profile**.
    The profile activates automatically when its game opens. **Apply now** is an
    optional manual action; it is not required before opening the game.
