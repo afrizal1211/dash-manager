@@ -7,6 +7,7 @@ import io.flutter.plugin.common.MethodChannel
 
 class MainActivity : FlutterActivity() {
     private var foregroundSink: EventChannel.EventSink? = null
+  private val prefs by lazy { getSharedPreferences("dash_manager", MODE_PRIVATE) }
     private val foregroundListener: (String) -> Unit = { packageName ->
         runOnUiThread { foregroundSink?.success(packageName) }
     }
@@ -65,6 +66,24 @@ class MainActivity : FlutterActivity() {
             .setMethodCallHandler { call, result ->
                 when (call.method) {
                     "list" -> result.success(AppsChannel.list(this))
+                    else -> result.notImplemented()
+                }
+            }
+
+        MethodChannel(messenger, "dash_manager/prefs")
+            .setMethodCallHandler { call, result ->
+                val key = call.argument<String>("key")
+                when (call.method) {
+                    "get" -> result.success(if (key == null) null else prefs.getString(key, null))
+                    "set" -> {
+                        val value = call.argument<String>("value")
+                        if (key == null) {
+                            result.error("bad-argument", "set needs a key", null)
+                        } else {
+                            prefs.edit().putString(key, value).apply()
+                            result.success(null)
+                        }
+                    }
                     else -> result.notImplemented()
                 }
             }

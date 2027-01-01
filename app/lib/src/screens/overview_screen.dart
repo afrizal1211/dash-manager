@@ -427,7 +427,7 @@ class _ClusterRow extends StatelessWidget {
                 ),
               ),
               Text(
-                '$curKHz kHz',
+                '${mhzLabel(curKHz)} MHz',
                 style: TextStyle(
                   color: palette.text,
                   fontSize: 12,
@@ -436,7 +436,7 @@ class _ClusterRow extends StatelessWidget {
               ),
               const SizedBox(width: 8),
               Text(
-                '$minKHz-$maxKHz',
+                '${mhzLabel(minKHz)}-${mhzLabel(maxKHz)} MHz',
                 style: Theme.of(context).textTheme.bodySmall,
               ),
             ],

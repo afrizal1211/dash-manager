@@ -8,6 +8,7 @@ import 'package:flutter/services.dart';
 
 import '../controller.dart';
 import '../ui.dart';
+import 'performance_screen.dart';
 import 'touch_screen.dart';
 
 const _appsChannel = MethodChannel('dash_manager/apps');
@@ -211,15 +212,23 @@ extension on AppProfileData {
 }
 
 /// Short human labels for the controls a profile carries.
+String _mhz(int hz) {
+  final mhz = hz / 1000000;
+  return mhz == mhz.roundToDouble()
+      ? mhz.toStringAsFixed(0)
+      : mhz.toStringAsFixed(1);
+}
+
 List<String> _controlSummary(AppProfileData data) => [
   if (data.gpu != null) 'GPU ${data.gpu}',
-  if (data.gpuRange != null) 'GPU range',
+  if (data.gpuRange case final range?)
+    'GPU ${_mhz(range.first)}-${_mhz(range.last)} MHz',
   if (data.gpuGovernor != null) 'GPU ${data.gpuGovernor}',
-  for (final MapEntry(key: policy, value: cluster) in data.cpu.entries)
-    if (cluster.governor != null)
-      'cpu$policy ${cluster.governor}'
-    else
-      'cpu$policy range',
+  for (final MapEntry(key: policy, value: cluster) in data.cpu.entries) ...[
+    if (cluster.governor != null) 'cpu$policy ${cluster.governor}',
+    if (cluster.range case final range?)
+      'cpu$policy ${_mhz(range.first * 1000)}-${_mhz(range.last * 1000)} MHz',
+  ],
   if (data.cpuOnline != null) 'Cores ${data.cpuOnline!.join(',')}',
   if (data.ufsScheduler != null) 'UFS ${data.ufsScheduler}',
   if (data.brightness != null) 'Brightness ${data.brightness}',
@@ -387,15 +396,15 @@ class _ProfileEditorState extends State<_ProfileEditor> {
   late bool _useGpu;
   late int _gpu;
   late bool _useGpuRange;
-  late int _gpuMin;
-  late int _gpuMax;
+  late int _gpuMinHz;
+  late int _gpuMaxHz;
   late bool _useGpuGovernor;
   late String _gpuGovernor;
   final _useCpuGovernor = <int, bool>{};
   final _cpuGovernor = <int, String>{};
   final _useCpuRange = <int, bool>{};
-  final _cpuMin = <int, int>{};
-  final _cpuMax = <int, int>{};
+  final _cpuMinKHz = <int, int>{};
+  final _cpuMaxKHz = <int, int>{};
   late bool _useCpuOnline;
   late List<int> _cpuOnline;
   late bool _useUfsScheduler;
@@ -442,19 +451,20 @@ class _ProfileEditorState extends State<_ProfileEditor> {
     _enabled = data.enabled;
     _useGpu = data.gpu != null;
     _gpu = data.gpu ?? 2;
+    final gpuSteps = _gpuSteps();
     _useGpuRange = data.gpuRange != null;
-    _gpuMin = data.gpuRange?.first ?? 338;
-    _gpuMax = data.gpuRange?.last ?? 1612;
+    _gpuMinHz = data.gpuRange?.first ?? gpuSteps.first;
+    _gpuMaxHz = data.gpuRange?.last ?? gpuSteps.last;
     _useGpuGovernor = data.gpuGovernor != null;
     _gpuGovernor = data.gpuGovernor ?? 'performance';
     for (final policy in widget.controller.cpuPolicies) {
       final cluster = data.cpu[policy.toString()];
-      final (floor, ceiling) = _clusterBounds(policy);
+      final steps = _cpuSteps(policy);
       _useCpuGovernor[policy] = cluster?.governor != null;
       _cpuGovernor[policy] = cluster?.governor ?? 'performance';
       _useCpuRange[policy] = cluster?.range != null;
-      _cpuMin[policy] = cluster?.range?.first ?? floor;
-      _cpuMax[policy] = cluster?.range?.last ?? ceiling;
+      _cpuMinKHz[policy] = cluster?.range?.first ?? steps.first;
+      _cpuMaxKHz[policy] = cluster?.range?.last ?? steps.last;
     }
     _useCpuOnline = data.cpuOnline != null;
     _cpuOnline = data.cpuOnline ?? const [1, 2, 3, 4, 5, 6, 7];
@@ -500,14 +510,23 @@ class _ProfileEditorState extends State<_ProfileEditor> {
     super.dispose();
   }
 
-  /// The published frequency bounds of one cluster, in MHz, kept usable
-  /// even when the daemon has no cluster data yet.
-  (int, int) _clusterBounds(int policy) {
+  /// The GPU ladder in ascending hertz, with a safe fallback before the
+  /// daemon has answered.
+  List<int> _gpuSteps() {
+    final published = widget.controller.gpuLadder;
+    if (published.isNotEmpty) return frequencySteps(published);
+    return const [338000000, 1612000000];
+  }
+
+  /// One CPU cluster's OPP table in ascending kHz, with a safe fallback.
+  List<int> _cpuSteps(int policy) {
+    final published = widget.controller.clusterFrequencies(policy);
+    if (published.isNotEmpty) return frequencySteps(published);
     final cluster = widget.controller.cluster(policy);
-    final floor = ((cluster['minKHz'] as num?)?.toInt() ?? 0) ~/ 1000;
-    final ceiling = ((cluster['maxKHz'] as num?)?.toInt() ?? 0) ~/ 1000;
-    if (floor <= 0 || ceiling <= floor) return (1, floor > 0 ? floor + 1 : 2);
-    return (floor, ceiling);
+    final floor = (cluster['minKHz'] as num?)?.toInt() ?? 0;
+    final ceiling = (cluster['maxKHz'] as num?)?.toInt() ?? 0;
+    if (floor <= 0 || ceiling <= floor) return const [100000, 100000];
+    return [floor, ceiling];
   }
 
   /// The governor and range editor for one CPU cluster.
@@ -517,7 +536,7 @@ class _ProfileEditorState extends State<_ProfileEditor> {
             ?.map((value) => value.toString())
             .toList() ??
         const ['sugov_ext', 'performance', 'powersave'];
-    final (floor, ceiling) = _clusterBounds(policy);
+    final steps = _cpuSteps(policy);
     final governor = _cpuGovernor[policy] ?? 'performance';
     return [
       SwitchListTile(
@@ -539,21 +558,21 @@ class _ProfileEditorState extends State<_ProfileEditor> {
             () => _cpuGovernor[policy] = value ?? _cpuGovernor[policy] ?? '',
           ),
         ),
-      _ToggleSlider(
-        title: 'CPU policy$policy max (MHz)',
+      FrequencyRangeField(
+        title: 'CPU policy$policy range',
+        subtitle: '${steps.length} kernel steps',
         enabled: _useCpuRange[policy] ?? false,
+        stepsHz: steps,
+        minHz: _cpuMinKHz[policy] ?? steps.first,
+        maxHz: _cpuMaxKHz[policy] ?? steps.last,
+        unitDivisor: 1000,
+        fallbackFloorHz: steps.first,
+        fallbackCeilingHz: steps.last,
         onToggle: (value) => setState(() => _useCpuRange[policy] = value),
-        value: (_cpuMax[policy] ?? ceiling).clamp(floor, ceiling).toDouble(),
-        min: floor.toDouble(),
-        max: ceiling.toDouble(),
-        label:
-            '${_cpuMin[policy] ?? floor} - ${_cpuMax[policy] ?? ceiling} MHz',
-        onChanged: (value) => setState(
-          () => _cpuMax[policy] = value.toInt().clamp(
-            _cpuMin[policy] ?? floor,
-            ceiling,
-          ),
-        ),
+        onChanged: (min, max) => setState(() {
+          _cpuMinKHz[policy] = min;
+          _cpuMaxKHz[policy] = max;
+        }),
       ),
     ];
   }
@@ -573,7 +592,7 @@ class _ProfileEditorState extends State<_ProfileEditor> {
   AppProfileData _profile() => AppProfileData(
     enabled: _enabled,
     gpu: _useGpu ? _gpu : null,
-    gpuRange: _useGpuRange ? [_gpuMin * 1_000_000, _gpuMax * 1_000_000] : null,
+    gpuRange: _useGpuRange ? [_gpuMinHz, _gpuMaxHz] : null,
     gpuGovernor: _useGpuGovernor ? _gpuGovernor : null,
     cpu: {
       for (final policy in widget.controller.cpuPolicies)
@@ -583,7 +602,7 @@ class _ProfileEditorState extends State<_ProfileEditor> {
                 ? _cpuGovernor[policy]
                 : null,
             range: _useCpuRange[policy] == true
-                ? [_cpuMin[policy]! * 1000, _cpuMax[policy]! * 1000]
+                ? [_cpuMinKHz[policy]!, _cpuMaxKHz[policy]!]
                 : null,
           ),
     },
@@ -708,20 +727,23 @@ class _ProfileEditorState extends State<_ProfileEditor> {
                 label: 'Profile $_gpu',
                 onChanged: (value) => setState(() => _gpu = value.toInt()),
               ),
-              _ToggleSlider(
-                title: 'GPU range (MHz)',
+              FrequencyRangeField(
+                title: 'GPU range',
+                subtitle: '${_gpuSteps().length} kernel steps',
                 enabled: _useGpuRange,
+                stepsHz: _gpuSteps(),
+                minHz: _gpuMinHz,
+                maxHz: _gpuMaxHz,
+                fallbackFloorHz: _gpuSteps().first,
+                fallbackCeilingHz: _gpuSteps().last,
                 onToggle: (value) => setState(() {
                   _useGpuRange = value;
                   if (value) _useGpu = false;
                 }),
-                value: _gpuMax.toDouble(),
-                min: 338,
-                max: 1612,
-                label: '$_gpuMin - $_gpuMax MHz',
-                onChanged: (value) => setState(
-                  () => _gpuMax = value.toInt().clamp(_gpuMin, 1612),
-                ),
+                onChanged: (min, max) => setState(() {
+                  _gpuMinHz = min;
+                  _gpuMaxHz = max;
+                }),
               ),
               SwitchListTile(
                 contentPadding: EdgeInsets.zero,

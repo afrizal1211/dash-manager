@@ -483,6 +483,29 @@ class DashController extends ChangeNotifier {
   /// Whether the daemon currently owns a named control.
   bool owns(String control) => owned.contains(control);
 
+  /// GPU frequency ladder in hertz, fastest first, as the kernel publishes it.
+  List<int> get gpuLadder =>
+      (gpuDetail['ladderHz'] as List?)
+          ?.map((value) => (value as num).toInt())
+          .toList() ??
+      const [];
+
+  /// One CPU cluster's published operating points in kHz, fastest first.
+  List<int> clusterFrequencies(int policy) =>
+      (cluster(policy)['frequencies'] as List?)
+          ?.map((value) => (value as num).toInt())
+          .toList() ??
+      const [];
+
+  /// The daemon-owned min/max targets of one control, in its native unit.
+  List<int>? appliedRange(String control, String minKey, String maxKey) {
+    final target = applied(control);
+    final min = (target[minKey] as num?)?.toInt();
+    final max = (target[maxKey] as num?)?.toInt();
+    if (min == null || max == null) return null;
+    return [min, max];
+  }
+
   /// Every owned control with its owner and the vendor value it replaced.
   List<Map<String, dynamic>> get ownedEntries =>
       ((settings['entries'] as List?) ?? const [])

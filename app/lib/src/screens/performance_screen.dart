@@ -44,19 +44,19 @@ class PerformanceScreen extends StatelessWidget {
           const SizedBox(height: 12),
           SurfaceCard(
             title: 'GPU range',
-            subtitle: 'GED ladder bounds',
+            subtitle: 'Min and max on the Mali frequency ladder',
             leading: const Icon(Icons.tune),
             trailing: OwnedBadge(owned: controller.owned.contains('gpuRange')),
-            child: _RangeControl(
-              label: 'Floor / ceiling',
-              minValue: 338,
-              maxValue: 1612,
-              low: (gpuMin ~/ 1_000_000).clamp(338, 1612),
-              high: (gpuMax ~/ 1_000_000).clamp(338, 1612),
-              unit: 'MHz',
+            child: FrequencyRangeField(
+              title: 'Floor / ceiling',
+              subtitle: '${controller.gpuLadder.length} kernel steps',
               enabled: !controller.busy,
-              onChanged: (low, high) =>
-                  controller.setGpuRange(low * 1_000_000, high * 1_000_000),
+              stepsHz: controller.gpuLadder,
+              minHz: gpuMin,
+              maxHz: gpuMax,
+              fallbackFloorHz: 338000000,
+              fallbackCeilingHz: 1612000000,
+              onChanged: (low, high) => controller.setGpuRange(low, high),
             ),
           ),
           const SizedBox(height: 12),
@@ -216,6 +216,162 @@ int _nearestStep(List<int> steps, int hz) {
   return best;
 }
 
+/// The published frequency steps closest to [hz], sorted ascending.
+///
+/// Sliders work in whole steps so a value the kernel does not offer can never
+/// be sent. An empty or single-step ladder falls back to a single bound.
+List<int> frequencySteps(List<int> publishedHz, {int fallbackHz = 1}) {
+  final steps = publishedHz.where((step) => step > 0).toSet().toList()..sort();
+  if (steps.isEmpty) return [fallbackHz];
+  return steps;
+}
+
+/// A toggle followed by independent minimum and maximum frequency sliders.
+///
+/// Both bounds move only along [steps] (ascending hertz), so the emitted
+/// range is always one the kernel can satisfy, and minimum never passes
+/// maximum.
+class FrequencyRangeField extends StatelessWidget {
+  const FrequencyRangeField({
+    super.key,
+    required this.title,
+    required this.subtitle,
+    required this.enabled,
+    required this.stepsHz,
+    required this.minHz,
+    required this.maxHz,
+    this.onToggle,
+    required this.onChanged,
+    this.unitDivisor = 1000000,
+    this.unit = 'MHz',
+    this.fallbackFloorHz = 338000000,
+    this.fallbackCeilingHz = 1612000000,
+  });
+
+  final String title;
+  final String subtitle;
+  final bool enabled;
+  final List<int> stepsHz;
+  final int minHz;
+  final int maxHz;
+
+  /// Null hides the switch and always shows the sliders.
+  final void Function(bool)? onToggle;
+  final void Function(int minHz, int maxHz) onChanged;
+  final int unitDivisor;
+  final String unit;
+  final int fallbackFloorHz;
+  final int fallbackCeilingHz;
+
+  String _label(int hz) {
+    final scaled = hz / unitDivisor;
+    final text = scaled == scaled.roundToDouble()
+        ? scaled.toStringAsFixed(0)
+        : scaled.toStringAsFixed(3);
+    return '$text $unit';
+  }
+
+  /// The index of the step closest to [target], clamped to [low]..[high].
+  ///
+  /// Resolving in index space keeps the two bounds from swapping when the
+  /// daemon reports a value the ladder cannot express (0 for "no bound").
+  int _nearestIndex(List<int> steps, int target, {int low = 0, int? high}) {
+    final last = high ?? steps.length - 1;
+    var best = low;
+    for (var index = low; index <= last; index++) {
+      if ((steps[index] - target).abs() < (steps[best] - target).abs()) {
+        best = index;
+      }
+    }
+    return best;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final palette = DashPalette.of(context);
+    final steps = stepsHz.isEmpty
+        ? [fallbackFloorHz, fallbackCeilingHz]
+        : frequencySteps(stepsHz);
+    // A bound of 0 means "no bound": the widest range the ladder offers.
+    final lowIndex = _nearestIndex(steps, minHz > 0 ? minHz : steps.first);
+    final highIndex = _nearestIndex(
+      steps,
+      maxHz > 0 ? maxHz : steps.last,
+      low: lowIndex,
+    );
+    final low = steps[lowIndex];
+    final high = steps[highIndex];
+    final divisions = steps.length > 1 ? steps.length - 1 : 1;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        if (onToggle != null)
+          SwitchListTile(
+            contentPadding: EdgeInsets.zero,
+            title: Text(title),
+            subtitle: Text(subtitle),
+            value: enabled,
+            onChanged: onToggle,
+          ),
+        if (enabled) ...[
+          Row(
+            children: [
+              Icon(Icons.arrow_downward, size: 14, color: palette.muted),
+              const SizedBox(width: 6),
+              Text(
+                'Min ${_label(low)}',
+                style: TextStyle(
+                  color: palette.text,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+              const Spacer(),
+              Icon(Icons.arrow_upward, size: 14, color: palette.muted),
+              const SizedBox(width: 6),
+              Text(
+                'Max ${_label(high)}',
+                style: TextStyle(
+                  color: palette.text,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+            ],
+          ),
+          if (steps.length > 1) ...[
+            Slider(
+              value: lowIndex.toDouble(),
+              min: 0,
+              max: (steps.length - 1).toDouble(),
+              divisions: divisions,
+              label: 'Min ${_label(low)}',
+              onChanged: (value) {
+                final index = value.round().clamp(0, highIndex);
+                onChanged(steps[index], steps[highIndex]);
+              },
+            ),
+            Slider(
+              value: highIndex.toDouble(),
+              min: 0,
+              max: (steps.length - 1).toDouble(),
+              divisions: divisions,
+              label: 'Max ${_label(high)}',
+              onChanged: (value) {
+                final index = value.round().clamp(lowIndex, steps.length - 1);
+                onChanged(steps[lowIndex], steps[index]);
+              },
+            ),
+          ],
+          Text(
+            '${steps.length} kernel steps · '
+            '${lowIndex + 1}..${highIndex + 1}',
+            style: Theme.of(context).textTheme.bodySmall,
+          ),
+        ],
+      ],
+    );
+  }
+}
+
 /// Two bound sliders that always keep low <= high and commit on release.
 class _RangeControl extends StatefulWidget {
   const _RangeControl({
@@ -314,9 +470,15 @@ class _CpuClusterCard extends StatelessWidget {
     final curKHz = (cluster['curKHz'] as num?)?.toInt() ?? 0;
     final floor = minKHz ~/ 1000;
     final ceiling = maxKHz ~/ 1000;
+    final appliedRange = controller.appliedRange(
+      'cpuRange$policy',
+      'minKHz',
+      'maxKHz',
+    );
     return SurfaceCard(
       title: 'CPU policy$policy',
-      subtitle: '$floor - $ceiling kHz available, now $curKHz kHz',
+      subtitle:
+          '${mhzLabel(minKHz)} - ${mhzLabel(maxKHz)} MHz available, now ${mhzLabel(curKHz)} MHz',
       leading: const Icon(Icons.developer_board_outlined),
       trailing: OwnedBadge(
         owned:
@@ -341,16 +503,19 @@ class _CpuClusterCard extends StatelessWidget {
           ),
           const SizedBox(height: 8),
           if (floor > 0 && ceiling > floor)
-            _RangeControl(
-              label: 'Min / max',
-              minValue: floor,
-              maxValue: ceiling,
-              low: floor,
-              high: ceiling,
-              unit: 'MHz',
+            FrequencyRangeField(
+              title: 'Min / max',
+              subtitle:
+                  '${controller.clusterFrequencies(policy).length} kernel steps',
               enabled: !controller.busy,
+              stepsHz: controller.clusterFrequencies(policy),
+              minHz: appliedRange?[0] ?? minKHz,
+              maxHz: appliedRange?[1] ?? maxKHz,
+              unitDivisor: 1000,
+              fallbackFloorHz: minKHz,
+              fallbackCeilingHz: maxKHz,
               onChanged: (low, high) =>
-                  controller.setCpuRange(policy, low * 1000, high * 1000),
+                  controller.setCpuRange(policy, low, high),
             ),
         ],
       ),

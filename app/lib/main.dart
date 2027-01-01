@@ -32,7 +32,10 @@ class DashManagerApp extends StatefulWidget {
 
 class _DashManagerAppState extends State<DashManagerApp> {
   int _index = 0;
-  bool _dark = true;
+  final ThemePreference _preference = const ThemePreference();
+  late final DashThemeController _theme = DashThemeController(
+    onChanged: _preference.save,
+  );
   StreamSubscription<dynamic>? _foreground;
 
   static const _destinations = <(String, IconData, IconData)>[
@@ -47,6 +50,9 @@ class _DashManagerAppState extends State<DashManagerApp> {
   void initState() {
     super.initState();
     widget.controller.refresh();
+    _preference.load().then((saved) {
+      if (saved != null && mounted) _theme.select(saved);
+    });
     _foreground = const EventChannel('dash_manager/foreground')
         .receiveBroadcastStream()
         .listen((event) {
@@ -60,67 +66,113 @@ class _DashManagerAppState extends State<DashManagerApp> {
   @override
   void dispose() {
     _foreground?.cancel();
+    _theme.dispose();
     super.dispose();
+  }
+
+  Future<void> _pickTheme(BuildContext context) async {
+    const options = <(DashThemeChoice, String)>[
+      (DashThemeChoice.system, 'System'),
+      (DashThemeChoice.light, 'Light'),
+      (DashThemeChoice.dark, 'Dark'),
+    ];
+    final choice = await showDialog<DashThemeChoice>(
+      context: context,
+      builder: (context) => SimpleDialog(
+        title: const Text('App theme'),
+        children: [
+          for (final (value, label) in options)
+            ListTile(
+              leading: Icon(
+                _theme.choice == value
+                    ? Icons.radio_button_checked
+                    : Icons.radio_button_unchecked,
+              ),
+              title: Text(label),
+              onTap: () => Navigator.of(context).pop(value),
+            ),
+        ],
+      ),
+    );
+    if (choice != null) await _theme.select(choice);
   }
 
   @override
   Widget build(BuildContext context) {
-    return DashScope(
-      controller: widget.controller,
-      child: Theme(
-        data: dashTheme(brightness: _dark ? Brightness.dark : Brightness.light),
-        child: Builder(
-          builder: (context) {
-            final palette = DashPalette.of(context);
-            return Scaffold(
-              appBar: AppBar(
-                leading: Padding(
-                  padding: const EdgeInsets.only(left: 16),
-                  child: Icon(Icons.memory, color: palette.accent),
-                ),
-                leadingWidth: 44,
-                title: const Text('Dash Manager'),
-                actions: [
-                  IconButton(
-                    tooltip: _dark
-                        ? 'Switch to light theme'
-                        : 'Switch to dark theme',
-                    onPressed: () => setState(() => _dark = !_dark),
-                    icon: Icon(
-                      _dark
-                          ? Icons.light_mode_outlined
-                          : Icons.dark_mode_outlined,
+    return DashThemeScope(
+      controller: _theme,
+      child: ListenableBuilder(
+        listenable: _theme,
+        builder: (context, _) {
+          final mode = switch (_theme.choice) {
+            DashThemeChoice.system => ThemeMode.system,
+            DashThemeChoice.light => ThemeMode.light,
+            DashThemeChoice.dark => ThemeMode.dark,
+          };
+          return MaterialApp(
+            title: 'Dash Manager',
+            theme: dashTheme(brightness: Brightness.light),
+            darkTheme: dashTheme(brightness: Brightness.dark),
+            themeMode: mode,
+            home: DashScope(
+              controller: widget.controller,
+              child: Builder(
+                builder: (context) {
+                  final palette = DashPalette.of(context);
+                  return Scaffold(
+                    appBar: AppBar(
+                      leading: Padding(
+                        padding: const EdgeInsets.only(left: 16),
+                        child: Icon(Icons.memory, color: palette.accent),
+                      ),
+                      leadingWidth: 44,
+                      title: const Text('Dash Manager'),
+                      actions: [
+                        IconButton(
+                          tooltip: 'App theme',
+                          onPressed: () => _pickTheme(context),
+                          icon: const Icon(Icons.palette_outlined),
+                        ),
+                        const SizedBox(width: 6),
+                      ],
                     ),
-                  ),
-                  const SizedBox(width: 6),
-                ],
-              ),
-              body: IndexedStack(
-                index: _index,
-                children: const [
-                  OverviewScreen(),
-                  PerformanceScreen(),
-                  SystemScreen(),
-                  PowerScreen(),
-                  PerAppScreen(),
-                ],
-              ),
-              bottomNavigationBar: NavigationBar(
-                selectedIndex: _index,
-                onDestinationSelected: (index) =>
-                    setState(() => _index = index),
-                destinations: [
-                  for (final (label, icon, selectedIcon) in _destinations)
-                    NavigationDestination(
-                      icon: Icon(icon),
-                      selectedIcon: Icon(selectedIcon),
-                      label: label,
+                    body: ClipRRect(
+                      borderRadius: const BorderRadius.vertical(
+                        top: Radius.circular(28),
+                      ),
+                      child: ColoredBox(
+                        color: palette.surfaceHigh,
+                        child: IndexedStack(
+                          index: _index,
+                          children: const [
+                            OverviewScreen(),
+                            PerformanceScreen(),
+                            SystemScreen(),
+                            PowerScreen(),
+                            PerAppScreen(),
+                          ],
+                        ),
+                      ),
                     ),
-                ],
+                    bottomNavigationBar: NavigationBar(
+                      selectedIndex: _index,
+                      onDestinationSelected: (index) =>
+                          setState(() => _index = index),
+                      destinations: [
+                        for (final (label, icon, selectedIcon) in _destinations)
+                          NavigationDestination(
+                            icon: Icon(icon),
+                            selectedIcon: Icon(selectedIcon),
+                            label: label,
+                          ),
+                      ],
+                    ),
+                  );
+                },
               ),
-            );
-          },
-        ),
+            ),
+          );
+        },
       ),
     );
   }
@@ -129,13 +181,5 @@ class _DashManagerAppState extends State<DashManagerApp> {
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
   final controller = DashController(DaemonClient(AndroidDaemonTransport()));
-  runApp(
-    MaterialApp(
-      title: 'Dash Manager',
-      theme: dashTheme(),
-      darkTheme: dashTheme(),
-      themeMode: ThemeMode.dark,
-      home: DashManagerApp(controller: controller),
-    ),
-  );
+  runApp(DashManagerApp(controller: controller));
 }

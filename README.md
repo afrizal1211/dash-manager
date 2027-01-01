@@ -1,57 +1,139 @@
-# Dash Manager
+<div align="center">
 
-Native hardware-control app for Xiaomi Dash (`dash`, MediaTek MT6991,
-Immortalis-G925), written from scratch — not a port.
+  <img src=".github/assets/dash-manager-banner.png" alt="Dash Manager — Kernel Manager for Poco X8 Pro Max and Redmi Turbo 5 Max" width="100%">
 
-The APK never runs as root and does not request privileged Android
-permissions. A separate privileged Rust daemon (`dashd`) owns every kernel and
-vendor node, reached over an abstract Unix socket guarded by `SO_PEERCRED`
+  <h1>Dash Manager</h1>
+  <p><strong>Your hardware. Your control.</strong></p>
+  <p>Native kernel and hardware control, built specifically for Dash.</p>
+
+  <p>
+    <a href="https://github.com/afrizal1211/dash-manager/actions/workflows/ci.yml"><img src="https://github.com/afrizal1211/dash-manager/actions/workflows/ci.yml/badge.svg" alt="CI status"></a>
+    <a href="https://github.com/afrizal1211/dash-manager/actions/workflows/build.yml"><img src="https://github.com/afrizal1211/dash-manager/actions/workflows/build.yml/badge.svg" alt="App and module build status"></a>
+  </p>
+
+  <p><code>dash</code> &nbsp; · &nbsp; <code>arm64</code> &nbsp; · &nbsp; Rust daemon &amp; Flutter UI</p>
+
+  <p>
+    <a href="https://github.com/afrizal1211/dash-manager/releases/latest"><strong>Download latest</strong></a>
+    &nbsp; · &nbsp;
+    <a href="#installation">Installation</a>
+    &nbsp; · &nbsp;
+    <a href="#controls">Controls</a>
+    &nbsp; · &nbsp;
+    <a href="#development">Development</a>
+  </p>
+
+</div>
+
+---
+
+## Built for Dash
+
+Made for **POCO X8 Pro Max** and **Redmi Turbo 5 Max** — Xiaomi Dash
+(`dash`, MediaTek MT6991, Immortalis-G925). Written from scratch, not a port.
+
+<table>
+  <tr>
+    <td width="50%" valign="top">
+      <strong>Performance, precisely</strong><br>
+      GPU profiles, CPU governors, frequency ranges, and MediaTek FPSGO.
+    </td>
+    <td width="50%" valign="top">
+      <strong>Power on your terms</strong><br>
+      Charge limits, bypass charging, fast-charge profiles, and thermal guard.
+    </td>
+  </tr>
+  <tr>
+    <td valign="top">
+      <strong>A more personal display</strong><br>
+      Refresh rate, brightness, touch modes, and Material You colors.
+    </td>
+    <td valign="top">
+      <strong>Memory control</strong><br>
+      Swappiness, ZRAM size and algorithm, compaction, and DDR frequency limits.
+    </td>
+  </tr>
+  <tr>
+    <td valign="top">
+      <strong>The right profile, automatically</strong><br>
+      Per-app settings, global presets, and restoration when an app leaves.
+    </td>
+    <td valign="top">
+      <strong>Know what changed</strong><br>
+      Verified writes, per-control ownership, read-only self-tests, and persistent diagnostics.
+    </td>
+  </tr>
+</table>
+
+The app never runs as root. A separate privileged Rust daemon, `dashd`,
+handles kernel and vendor controls through a local socket authenticated
 against the installed app's UID.
 
-## Components
+## Installation
 
-| Path | Role |
-|------|------|
-| `daemon/` | Privileged Rust daemon: node inventory, verified writes, ownership and restore, per-app profiles, abstract socket |
-| `app/` | Flutter UI (Overview, Performance, System, Per-App) + Android socket/foreground channels |
-| `module/` | KernelSU Next / Magisk root module (`module.prop`, `customize.sh`, `service.sh`, `action.sh`, `uninstall.sh`) |
-| `tools/` | Module ZIP assembly and contract checks |
-| `.github/workflows/` | CI checks and APK/module release builds |
+**Requirements:** a supported `dash` device with KernelSU Next or Magisk.
 
-## Install
-
-1. Flash `Dash-Manager-0.1.6-KernelSU-Next-Magisk.zip` in KernelSU Next or
-   Magisk. It installs `bin/dashd`, installs `DashManager.apk`, writes the app
-   UID to `/data/adb/dash-manager/app.uid`, and starts the daemon on boot.
+1. Download the module ZIP from the [latest release](https://github.com/afrizal1211/dash-manager/releases/latest).
+   Choose `Dash-Manager-<version>-KernelSU-Next-Magisk.zip` and flash it in
+   KernelSU Next or Magisk.
 2. Reboot.
 3. Open Dash Manager and enable its Accessibility service in Android Settings
    so foreground app changes reach the daemon (required for automatic per-app
    profiles).
 4. Create a per-app profile in the **Per-App** tab.
 
+<details>
+<summary><strong>What installation and removal change</strong></summary>
+
+The module installs `bin/dashd` and `DashManager.apk`, writes the app UID to
+`/data/adb/dash-manager/app.uid`, and starts the daemon on boot.
+
 Uninstalling the module removes `/data/adb/dash-manager`. The APK stays
 installed and shows a connection error once the daemon is gone.
 
+</details>
+
 ## Controls
+
+Expand a category for supported controls, ranges, and restore behavior.
+
+<details>
+<summary><strong>Performance &amp; memory</strong> — GPU, CPU, FPSGO, ZRAM, and DDR</summary>
 
 - **GPU**: profile 0 (driver default) / 1 (balanced) / 2 (max) / 3 (power
   save), or explicit floor/ceiling on the GED ladder.
 - **CPU**: policy7 governor and frequency range, validated against the live
   OPP table.
-- **Display**: backlight level 1..255 mapped onto the panel raw scale (0..16383).
 - **Memory**: kernel swappiness 0..200; ZRAM size/algorithm, ZRAM compaction,
   and the memory (DDR) DVFS floor/ceiling from the published kernel steps.
+- **FPSGO**: MediaTek frame scheduler switch. Also a per-app profile control,
+  restored on release like every other control.
+
+</details>
+
+<details>
+<summary><strong>Display &amp; touch</strong> — brightness, refresh rate, colors, and touch modes</summary>
+
+- **Display**: backlight level 1..255 mapped onto the panel raw scale (0..16383).
 - **Refresh**: the panel's preferred rate at the native canvas, through the
   display service; the ROM keeps deciding until one is set.
 - **System Colors**: Material You seed colour, style and contrast. The daemon
   validates and builds the setting; the app writes it as the logged-in user.
-- **FPSGO**: MediaTek frame scheduler switch. Also a per-app profile control,
-  restored on release like every other control.
 - **Touch**: panel report rate 120 or 240 Hz, or 1000 Hz Output. 1000 Hz
   Output is resampled output, not a 1000 Hz panel: the panel stays at 240 Hz
   and the daemon interpolates touch frames to a 1 ms stream (TouchFeature HAL
   profile 2 + touch boost). The HAL is put back to its native profile when
   the mode is released.
+
+</details>
+
+<details>
+<summary><strong>Charging &amp; thermals</strong> — charge limits, bypass, and thermal guard</summary>
+
+- **Charging**: fast-charge profile (0/25/33/65/85/90), bypass charging
+  above a threshold, and a charge limit through
+  `/sys/class/power_supply/usb/soc_limit` (0 off, 50..100 stops charging at
+  that percent). Charge limit is also a per-app control (`charge_limit`).
 - **Thermal guard**: caps each CPU cluster at its minimum frequency through
   `/sys/devices/virtual/thermal/thermal_message/cpu_limits` when the hottest
   thermal zone reaches a ceiling (0 off, 35..60 °C, 3 °C hysteresis). Writing
@@ -59,14 +141,16 @@ installed and shows a connection error once the daemon is gone.
   writes each cluster's ceiling back (or the maximum of a CPU range the daemon
   still owns). The guard touches only its own limits, never another control's
   ownership; the ceiling is kept in `/data/adb/dash-manager/thermal-guard.txt`.
+
+</details>
+
+<details>
+<summary><strong>Profiles &amp; ownership</strong> — per-app settings, presets, and automatic restore</summary>
+
 - **Reassert**: every owned override is saved to
   `/data/adb/dash-manager/owned.json` and re-applied on daemon start and when
   the screen comes back, so a reboot or a vendor reset does not silently drop
   a limit.
-- **Charging**: fast-charge profile (0/25/33/65/85/90), bypass charging
-  above a threshold, and a charge limit through
-  `/sys/class/power_supply/usb/soc_limit` (0 off, 50..100 stops charging at
-  that percent). Charge limit is also a per-app control (`charge_limit`).
 - **Per-app**: GPU, CPU, brightness, swappiness, charging, bypass, charge
   limit, touch, display color/temperature, sunlight, silky, video, Dolby,
   memory DVFS, refresh rate and FPSGO per foreground package. Profiles are stored in
@@ -81,6 +165,16 @@ installed and shows a connection error once the daemon is gone.
   control back without touching the rest.
 - **Profiles import/export**: the Per-App screen shows the whole document as
   JSON; import accepts JSON or `base64:` and merges profiles and presets.
+- **Foreground detection**: the accessibility service sends
+  `ACTION app.foreground <package>` to the daemon directly over the socket,
+  so per-app profiles keep switching while the app is closed. When the app is
+  open, the Flutter layer also refreshes to reflect the new state.
+
+</details>
+
+<details>
+<summary><strong>Diagnostics &amp; recovery</strong> — self-test, persistent logs, and daemon restart</summary>
+
 - **Self-test**: `ACTION selftest` is read-only. It reports `{device,
   gpuLadderSteps, cpuPolicies, backlightMaxRaw, checks:[{name, state,
   detail}], summary:{ok, drift, unsupported, idle, other}}` for daemon,
@@ -96,12 +190,27 @@ installed and shows a connection error once the daemon is gone.
 - **Daemon restart**: `ACTION daemon.restart` releases every owned control,
   then replaces the daemon process with a fresh one (the lock is inherited, so
   no second daemon can race it).
-- **Foreground detection**: the accessibility service sends
-  `ACTION app.foreground <package>` to the daemon directly over the socket,
-  so per-app profiles keep switching while the app is closed. When the app is
-  open, the Flutter layer also refreshes to reflect the new state.
 
-## Protocol
+</details>
+
+## Development
+
+### Architecture
+
+The APK does not request privileged Android permissions. The privileged
+daemon owns every kernel and vendor node, reached over an abstract Unix
+socket guarded by `SO_PEERCRED` against the installed app's UID.
+
+| Path | Role |
+|------|------|
+| [`daemon/`](daemon/) | Privileged Rust daemon: node inventory, verified writes, ownership and restore, per-app profiles, abstract socket |
+| [`app/`](app/) | Flutter UI (Overview, Performance, System, Per-App) + Android socket/foreground channels |
+| [`module/`](module/) | KernelSU Next / Magisk root module (`module.prop`, `customize.sh`, `service.sh`, `action.sh`, `uninstall.sh`) |
+| [`tools/`](tools/) | Module ZIP assembly and contract checks |
+| [`.github/workflows/`](.github/workflows/) | CI checks and APK/module release builds |
+
+<details>
+<summary><strong>Socket protocol reference</strong></summary>
 
 One request per line, one answer per line over `@dash-manager-dashd`:
 
@@ -135,7 +244,14 @@ Answers are `OK <json>` or `ERR <message>`.
 settings` includes the same two fields. The charge limit is ownership bit
 `1 << 28` (`chargeLimit`, JSON target `{"limit": n}`).
 
-## Local verification
+`GET gpu` includes `ladderHz` (the Mali frequency ladder in Hz, fastest
+first) and `GET cpu` includes `frequencies` per cluster (the cpufreq OPP
+table in kHz, fastest first). The app's range editors move only along those
+kernel steps, for global controls and per-app profiles alike.
+
+</details>
+
+### Local verification
 
 ```sh
 cargo fmt --check

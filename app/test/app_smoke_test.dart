@@ -39,6 +39,7 @@ Map<String, dynamic> _cpu() => {
       'minKHz': 339000,
       'maxKHz': 2400000,
       'curKHz': 339000,
+      'frequencies': [2400000, 1800000, 1200000, 339000],
       'governor': 'sugov_ext',
       'governors': ['sugov_ext', 'performance'],
     },
@@ -46,6 +47,7 @@ Map<String, dynamic> _cpu() => {
       'minKHz': 622000,
       'maxKHz': 3300000,
       'curKHz': 622000,
+      'frequencies': [3300000, 2200000, 1500000, 622000],
       'governor': 'sugov_ext',
       'governors': ['sugov_ext', 'performance'],
     },
@@ -53,6 +55,7 @@ Map<String, dynamic> _cpu() => {
       'minKHz': 798000,
       'maxKHz': 3730000,
       'curKHz': 798000,
+      'frequencies': [3730000, 2800000, 1900000, 798000],
       'governor': 'sugov_ext',
       'governors': ['sugov_ext', 'performance', 'powersave'],
     },
@@ -92,6 +95,7 @@ Map<String, dynamic> _charging() => {
 Map<String, dynamic> _gpuDetail() => {
   'minHz': 338000000,
   'maxHz': 1612000000,
+  'ladderHz': [1612000000, 1300000000, 988000000, 676000000, 338000000],
   'governor': 'simple_ondemand',
   'governors': ['simple_ondemand', 'performance', 'powersave'],
 };
@@ -251,6 +255,33 @@ Future<void> pumpApp(WidgetTester tester, DashController controller) async {
     ),
   );
   await tester.pumpAndSettle();
+}
+
+const _prefs = MethodChannel('dash_manager/prefs');
+
+Future<Map<String, String>> mockPrefs(
+  WidgetTester tester, {
+  String? saved,
+}) async {
+  final store = <String, String>{'theme_mode': ?saved};
+  tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(_prefs, (
+    call,
+  ) async {
+    final args = call.arguments as Map;
+    final key = args['key'] as String;
+    if (call.method == 'get') return store[key];
+    if (call.method == 'set') {
+      final value = args['value'] as String?;
+      if (value == null) {
+        store.remove(key);
+      } else {
+        store[key] = value;
+      }
+      return null;
+    }
+    return null;
+  });
+  return store;
 }
 
 DashController makeController() =>
@@ -1127,5 +1158,260 @@ void main() {
     expect(find.text('1000 Hz Output'), findsWidgets);
     expect(find.textContaining('Precise 1 ms Android output'), findsOneWidget);
     controller.dispose();
+  });
+
+  testWidgets('per-app editor writes GPU min/max and CPU min/max ranges', (
+    tester,
+  ) async {
+    final sent = <String>[];
+    mockDaemon(sent: sent);
+    final controller = makeController();
+    await pumpApp(tester, controller);
+
+    await tester.tap(find.text('Per-App'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Add'));
+    await tester.pumpAndSettle();
+
+    await tester.enterText(find.byType(TextField).first, 'com.game');
+
+    final gpuRange = find.text('GPU range');
+    await tester.scrollUntilVisible(
+      gpuRange,
+      200,
+      scrollable: find.byType(Scrollable).last,
+    );
+    await tester.pumpAndSettle();
+    final gpuSwitch = find.descendant(
+      of: find.ancestor(of: gpuRange, matching: find.byType(SwitchListTile)),
+      matching: find.byType(Switch),
+    );
+    await tester.tap(gpuSwitch);
+    await tester.pumpAndSettle();
+    expect(find.text('Min 338 MHz'), findsOneWidget);
+    expect(find.text('Max 1612 MHz'), findsOneWidget);
+
+    final cpuRange = find.text('CPU policy0 range');
+    await tester.scrollUntilVisible(
+      cpuRange,
+      200,
+      scrollable: find.byType(Scrollable).last,
+    );
+    await tester.pumpAndSettle();
+    final cpuSwitch = find.descendant(
+      of: find.ancestor(of: cpuRange, matching: find.byType(SwitchListTile)),
+      matching: find.byType(Switch),
+    );
+    await tester.tap(cpuSwitch);
+    await tester.pumpAndSettle();
+    expect(find.text('Min 339 MHz'), findsOneWidget);
+    expect(find.text('Max 2400 MHz'), findsOneWidget);
+
+    // Drag the CPU policy0 max slider to the slowest step.
+    final cpuSliders = find.descendant(
+      of: find.ancestor(
+        of: find.text('CPU policy0 range'),
+        matching: find.byType(Column),
+      ),
+      matching: find.byType(Slider),
+    );
+    await tester.ensureVisible(cpuSliders.at(1));
+    await tester.pumpAndSettle();
+    await tester.drag(cpuSliders.at(1), const Offset(-600, 0));
+    await tester.pumpAndSettle();
+    expect(find.text('Max 339 MHz'), findsOneWidget);
+
+    await tester.tap(find.text('Save & apply'));
+    await tester.pumpAndSettle();
+
+    final writes = sent.where((line) => line.startsWith('SET app.profile '));
+    expect(writes, hasLength(1));
+    final payload =
+        jsonDecode(writes.first.substring('SET app.profile '.length))
+            as Map<String, dynamic>;
+    final profile = payload['profile'] as Map<String, dynamic>;
+    expect(profile['gpu_range'], [338000000, 1612000000]);
+    final cpu = profile['cpu'] as Map<String, dynamic>;
+    expect((cpu['0'] as Map<String, dynamic>)['range'], [339000, 339000]);
+    controller.dispose();
+  });
+
+  testWidgets('profile summaries show both min and max frequencies', (
+    tester,
+  ) async {
+    mockDaemon(
+      profiles: {
+        'com.game': {
+          'enabled': true,
+          'gpu_range': [416000000, 1196000000],
+          'cpu': {
+            '7': {
+              'range': [1000000, 2800000],
+            },
+          },
+        },
+      },
+    );
+    final controller = makeController();
+    await pumpApp(tester, controller);
+
+    await tester.tap(find.text('Per-App'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('GPU 416-1196 MHz'), findsOneWidget);
+    expect(find.textContaining('cpu7 1000-2800 MHz'), findsOneWidget);
+    controller.dispose();
+  });
+
+  testWidgets('per-app editor snaps ranges to the kernel OPP steps', (
+    tester,
+  ) async {
+    final sent = <String>[];
+    mockDaemon(
+      sent: sent,
+      profiles: {
+        'com.game': {
+          'enabled': true,
+          'gpu_range': [1000000000, 1400000000],
+        },
+      },
+    );
+    final controller = makeController();
+    await pumpApp(tester, controller);
+
+    await tester.tap(find.text('Per-App'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Edit'));
+    await tester.pumpAndSettle();
+
+    final gpuRange = find.text('GPU range');
+    await tester.scrollUntilVisible(
+      gpuRange,
+      200,
+      scrollable: find.byType(Scrollable).last,
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('Min 988 MHz'), findsOneWidget);
+    expect(find.text('Max 1300 MHz'), findsOneWidget);
+    controller.dispose();
+  });
+
+  testWidgets('performance screen uses the GPU ladder and CPU OPP table', (
+    tester,
+  ) async {
+    final sent = <String>[];
+    mockDaemon(sent: sent);
+    final controller = makeController();
+    await pumpApp(tester, controller);
+
+    await tester.tap(find.text('Performance'));
+    await tester.pumpAndSettle();
+    expect(find.text('Min 338 MHz'), findsWidgets);
+    expect(find.text('Max 1612 MHz'), findsWidgets);
+
+    // Drag the minimum GPU slider to its fastest step.
+    final gpuCard = find.ancestor(
+      of: find.text('GPU range'),
+      matching: find.byType(SurfaceCard),
+    );
+    final gpuMinSlider = find.descendant(
+      of: gpuCard,
+      matching: find.byType(Slider),
+    );
+    await tester.ensureVisible(gpuMinSlider.first);
+    await tester.pumpAndSettle();
+    await tester.drag(gpuMinSlider.first, const Offset(600, 0));
+    await tester.pumpAndSettle();
+    expect(sent, contains('SET gpu.range 1612000000 1612000000'));
+    controller.dispose();
+  });
+
+  testWidgets('a zero GPU bound widens the range instead of pinning it', (
+    tester,
+  ) async {
+    final sent = <String>[];
+    mockDaemon(
+      sent: sent,
+      override: (line) => line == 'GET settings'
+          ? 'OK ${jsonEncode(_settings(minHz: 0, maxHz: 1612000000))}'
+          : '',
+    );
+    final controller = makeController();
+    await pumpApp(tester, controller);
+
+    await tester.tap(find.text('Performance'));
+    await tester.pumpAndSettle();
+    // minHz 0 is "no floor": the slowest step, not the fastest one.
+    expect(find.text('Min 338 MHz'), findsWidgets);
+    expect(find.text('Max 1612 MHz'), findsWidgets);
+    controller.dispose();
+  });
+
+  testWidgets('the app theme dialog switches between system, light and dark', (
+    tester,
+  ) async {
+    mockDaemon();
+    final controller = makeController();
+    await pumpApp(tester, controller);
+
+    expect(
+      Theme.of(tester.element(find.text('Dash Manager'))).brightness,
+      Brightness.dark,
+    );
+    final saved = await mockPrefs(tester);
+    await tester.tap(find.byTooltip('App theme'));
+    await tester.pumpAndSettle();
+    final dialog = find.byType(SimpleDialog);
+    expect(
+      find.descendant(of: dialog, matching: find.text('System')),
+      findsOneWidget,
+    );
+    expect(
+      find.descendant(of: dialog, matching: find.text('Light')),
+      findsOneWidget,
+    );
+    expect(
+      find.descendant(of: dialog, matching: find.text('Dark')),
+      findsOneWidget,
+    );
+    await tester.tap(find.descendant(of: dialog, matching: find.text('Light')));
+    await tester.pumpAndSettle();
+    expect(
+      Theme.of(tester.element(find.text('Dash Manager'))).brightness,
+      Brightness.light,
+    );
+    expect(saved['theme_mode'], 'light');
+    await tester.tap(find.byTooltip('App theme'));
+    await tester.pumpAndSettle();
+    await tester.tap(
+      find.descendant(
+        of: find.byType(SimpleDialog),
+        matching: find.text('System'),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(
+      Theme.of(tester.element(find.text('Dash Manager'))).brightness,
+      WidgetsBinding.instance.platformDispatcher.platformBrightness,
+    );
+    expect(saved['theme_mode'], 'system');
+    controller.dispose();
+  });
+
+  testWidgets('the saved theme choice is restored on launch', (tester) async {
+    mockDaemon();
+    await mockPrefs(tester, saved: 'light');
+    final controller = makeController();
+    await pumpApp(tester, controller);
+    expect(
+      Theme.of(tester.element(find.text('Dash Manager'))).brightness,
+      Brightness.light,
+    );
+    controller.dispose();
+  });
+
+  test('CPU frequencies show in MHz', () {
+    expect(mhzLabel(2400000), '2400');
+    expect(mhzLabel(339000), '339');
+    expect(mhzLabel(339500), '339.5');
   });
 }

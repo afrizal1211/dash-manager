@@ -415,6 +415,37 @@ impl Service {
                 self.install_original(control.clone(), Original::Text(live), owner);
                 cluster.apply_governor(name)?;
             }
+            (Control::GpuGovernor, Target::GpuGovernor(name)) => {
+                let (_, live) = crate::gpu::governor()?;
+                self.install_original(control.clone(), Original::Text(live), owner);
+                crate::gpu::set_governor(name)?;
+            }
+            (Control::CpuOnline, Target::CpuOnline(cores)) => {
+                let original = crate::cpu::online()?;
+                let original = original
+                    .iter()
+                    .filter(|(_, online)| *online)
+                    .map(|(core, _)| core.to_string())
+                    .collect::<Vec<_>>()
+                    .join(" ");
+                self.install_original(control.clone(), Original::Text(original), owner);
+                // Offline first so the listed cores are the only ones left
+                // online; then online so a core the profile wants is never
+                // accidentally left off.
+                for core in dash::CPU_CORES {
+                    if !cores.contains(&core) {
+                        crate::cpu::set_online(core, false)?;
+                    }
+                }
+                for core in cores {
+                    crate::cpu::set_online(*core, true)?;
+                }
+            }
+            (Control::UfsScheduler, Target::UfsScheduler(name)) => {
+                let (_, live) = crate::ufs::schedulers()?;
+                self.install_original(control.clone(), Original::Text(live), owner);
+                crate::ufs::apply(name)?;
+            }
             (Control::Gpu, Target::Gpu(profile)) => {
                 let (floor, ceiling) = crate::gpu::live()?;
                 self.install_original(
@@ -1175,9 +1206,11 @@ fn get(target: &str) -> Result<Value, String> {
         "gpu" => {
             let (floor, ceiling) = crate::gpu::live()?;
             let (governors, governor) = crate::gpu::governor()?;
+            let ladder = crate::gpu::ladder_hz()?;
             Ok(json!({
                 "minHz": floor,
                 "maxHz": ceiling,
+                "ladderHz": ladder,
                 "governor": governor,
                 "governors": governors,
             }))
@@ -1198,6 +1231,7 @@ fn get(target: &str) -> Result<Value, String> {
                         "minKHz": min,
                         "maxKHz": max,
                         "curKHz": current,
+                        "frequencies": cluster.frequencies,
                         "governor": governor,
                         "governors": cluster.governors,
                     }),
@@ -2217,6 +2251,28 @@ mod tests {
     }
 
     #[test]
+    fn every_accepted_control_has_an_apply_arm() {
+        let _guard = crate::store::test_lock();
+        // Read-only: apply validates first, then tries the live node. With no
+        // hardware the node fails, which proves the control reached the match
+        // arm instead of the "cannot be applied" fallback.
+        for (control, target) in [
+            (
+                Control::GpuGovernor,
+                Target::GpuGovernor("performance".into()),
+            ),
+            (Control::CpuOnline, Target::CpuOnline(vec![1, 4, 7])),
+            (Control::UfsScheduler, Target::UfsScheduler("none".into())),
+        ] {
+            let mut service = Service::default();
+            let error = service
+                .apply(control.clone(), target, Owner::Global)
+                .unwrap_err();
+            assert!(!error.contains("cannot be applied"), "{control:?}: {error}");
+        }
+    }
+
+    #[test]
     fn a_new_control_has_its_own_ownership_bit() {
         let service = Service {
             owned: BTreeMap::from([(
@@ -2259,6 +2315,39 @@ mod tests {
             let answer = handle(bad);
             assert!(answer.starts_with("ERR "), "{bad}: {answer}");
             assert!(answer.contains("charge limit"), "{bad}: {answer}");
+        }
+    }
+
+    #[test]
+    fn the_gpu_and_cpu_reports_publish_the_frequency_steps() {
+        let _guard = crate::store::test_lock();
+        let gpu = handle("GET gpu");
+        let cpu = handle("GET cpu");
+        // Nodes may be absent off-device; when present the step ladders must
+        // be part of the answer.
+        if gpu.starts_with("OK ") && cpu.starts_with("OK ") {
+            let gpu: Value = serde_json::from_str(gpu.strip_prefix("OK ").unwrap()).unwrap();
+            assert!(
+                gpu["ladderHz"].as_array().is_some_and(|s| !s.is_empty()),
+                "{gpu}"
+            );
+            let cpu: Value = serde_json::from_str(cpu.strip_prefix("OK ").unwrap()).unwrap();
+            for policy in dash::CPU_POLICIES {
+                let cluster = &cpu["clusters"][policy.to_string()];
+                assert!(
+                    cluster["frequencies"]
+                        .as_array()
+                        .is_some_and(|s| !s.is_empty()),
+                    "{cluster}"
+                );
+            }
+        } else {
+            for answer in [&gpu, &cpu] {
+                assert!(
+                    answer.contains("available_frequencies") || answer.contains("No such file"),
+                    "{answer}"
+                );
+            }
         }
     }
 

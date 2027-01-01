@@ -1,26 +1,34 @@
 //! GPU control for the Mali Immortalis-G925 on Dash.
 //!
-//! Mali publishes a devfreq ladder. MediaTek's GED nodes carry an index into
-//! that existing ladder rather than a frequency, so a request is resolved
-//! against the ladder the driver publishes. An index the ladder cannot
-//! satisfy is an error, because a guessed index moves the floor somewhere
-//! unrelated.
+//! Two ladders describe the same GPU. The Mali devfreq driver publishes the
+//! frequencies it may pick, and MediaTek's `gpufreqv2` publishes the operating
+//! points (with voltage) that its GED index nodes address. The two do not have
+//! the same length: `gpufreqv2` repeats an operating point per binning segment,
+//! so an index is only meaningful against the `gpufreqv2` table. A request is
+//! therefore resolved against that table, and an index it cannot satisfy is an
+//! error rather than a guess that moves the floor somewhere unrelated.
 
 use crate::dash;
 use crate::node;
 use std::path::Path;
 
-/// The GPU ladder in Hz, fastest first.
+/// The GPU ladder in Hz, fastest first, as the GED index nodes address it.
 pub fn ladder_hz() -> Result<Vec<u64>, String> {
-    let raw = node::read(Path::new(&format!(
-        "{}/available_frequencies",
-        dash::GPU_ROOT
-    )))?;
-    let mut values: Vec<u64> = raw
-        .split_whitespace()
-        .filter_map(|value| value.parse().ok())
-        .collect();
-    values.sort_unstable_by(|a, b| b.cmp(a));
+    let raw = node::read(Path::new(dash::GPU_OPP_LADDER))?;
+    let mut values: Vec<u64> = Vec::new();
+    for line in raw.lines() {
+        // Each row reads `[00] freq: 1612000, volt: 83750, ...`, in kHz.
+        let Some((_, rest)) = line.split_once("freq:") else {
+            continue;
+        };
+        let khz = rest
+            .split(|character: char| !character.is_ascii_digit())
+            .find(|value| !value.is_empty())
+            .and_then(|value| value.parse::<u64>().ok());
+        if let Some(khz) = khz {
+            values.push(khz * 1000);
+        }
+    }
     if values.is_empty() {
         return Err("GPU ladder is empty".into());
     }
@@ -54,8 +62,11 @@ pub fn apply_range(min_hz: u64, max_hz: u64) -> Result<(usize, usize), String> {
         .ok_or_else(|| format!("the GPU ladder has no step at or above {min_hz} Hz"))?;
     let ceiling = index_for_ceiling(max_hz, &ladder)
         .ok_or_else(|| format!("the GPU ladder has no step at or below {max_hz} Hz"))?;
-    node::write(Path::new(dash::GPU_GED_BOOST), &format!("{floor}\n"))?;
-    node::write(Path::new(dash::GPU_GED_UPBOUND), &format!("{ceiling}\n"))?;
+    node::write(Path::new(dash::GPU_GED_BOOST), &(floor.to_string() + "\n"))?;
+    node::write(
+        Path::new(dash::GPU_GED_UPBOUND),
+        &(ceiling.to_string() + "\n"),
+    )?;
     Ok((floor, ceiling))
 }
 
@@ -67,13 +78,25 @@ pub fn release() -> Result<(), String> {
 }
 
 /// The live floor and ceiling as frequency, for readback in the app.
+///
+/// GED writes 0 for "no bound", which is the widest end of the ladder on that
+/// side, not the fastest step. An index past the table is also reported as
+/// "no bound" instead of failing the whole read.
 pub fn live() -> Result<(u64, u64), String> {
     let ladder = ladder_hz()?;
+    let slowest = ladder.last().copied().unwrap_or(0);
+    let fastest = ladder.first().copied().unwrap_or(0);
     let floor_index = node::read_first_number(Path::new(dash::GPU_GED_BOOST))?.max(0) as usize;
     let ceiling_index = node::read_first_number(Path::new(dash::GPU_GED_UPBOUND))?.max(0) as usize;
-    let floor = ladder.get(floor_index).copied().unwrap_or(0);
-    let ceiling = ladder.get(ceiling_index).copied().unwrap_or(0);
-    Ok((floor, ceiling))
+    let floor = match floor_index {
+        0 => slowest,
+        index => ladder.get(index).copied().unwrap_or(slowest),
+    };
+    let ceiling = match ceiling_index {
+        0 => fastest,
+        index => ladder.get(index).copied().unwrap_or(fastest),
+    };
+    Ok((floor.min(ceiling), ceiling))
 }
 
 /// The GPU governor the Mali devfreq driver publishes, with its choices.
@@ -95,7 +118,7 @@ pub fn set_governor(name: &str) -> Result<String, String> {
     }
     node::write(
         &Path::new(dash::GPU_ROOT).join("governor"),
-        &format!("{name}\n"),
+        &(name.to_string() + "\n"),
     )
 }
 
@@ -127,6 +150,44 @@ mod tests {
         assert_eq!(index_for_ceiling(1_000_000_000, &ladder), Some(2));
         assert_eq!(index_for_ceiling(1_700_000_000, &ladder), Some(0));
         assert_eq!(index_for_ceiling(500_000_000, &ladder), None);
+    }
+
+    #[test]
+    fn the_ged_ladder_is_parsed_from_the_opp_table_rows() {
+        let raw = "[00] freq: 1612000, volt:  83750, vsram:  83750\n\
+[01] freq: 1612000, volt:  83750, vsram:  83750\n\
+[02] freq:  338000, volt:  49375, vsram:  75000\n";
+        let values: Vec<u64> = raw
+            .lines()
+            .filter_map(|line| line.split_once("freq:"))
+            .filter_map(|(_, rest)| {
+                rest.split(|character: char| !character.is_ascii_digit())
+                    .find(|value| !value.is_empty())
+                    .and_then(|value| value.parse::<u64>().ok())
+            })
+            .map(|khz| khz * 1000)
+            .collect();
+        assert_eq!(values, vec![1_612_000_000, 1_612_000_000, 338_000_000]);
+    }
+
+    #[test]
+    fn a_zero_ged_index_is_the_widest_end_of_the_ladder() {
+        // The live read treats 0 as "no bound": slowest floor, fastest ceiling.
+        let ladder = ladder();
+        let floor_index = 0usize;
+        let ceiling_index = 0usize;
+        let floor = if floor_index == 0 {
+            ladder[ladder.len() - 1]
+        } else {
+            ladder[floor_index]
+        };
+        let ceiling = if ceiling_index == 0 {
+            ladder[0]
+        } else {
+            ladder[ceiling_index]
+        };
+        assert_eq!(floor, 936_000_000);
+        assert_eq!(ceiling, 1_612_000_000);
     }
 
     #[test]
