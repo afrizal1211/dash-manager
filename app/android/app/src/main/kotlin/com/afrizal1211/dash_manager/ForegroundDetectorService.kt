@@ -1,11 +1,15 @@
 package com.afrizal1211.dash_manager
 
 import android.accessibilityservice.AccessibilityService
+import android.os.Handler
+import android.os.Looper
+import android.os.PowerManager
 import android.util.Log
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityWindowInfo
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
+import java.lang.ref.WeakReference
 
 /**
  * Reports the foreground package to the daemon and, while the app is open,
@@ -17,13 +21,31 @@ import java.util.concurrent.Executors
  * process by UID, exactly like the Flutter transport.
  */
 class ForegroundDetectorService : AccessibilityService() {
+    private val gamingHandler = Handler(Looper.getMainLooper())
+    private var gamingConnected = false
+    private val gamingHeartbeat = object : Runnable {
+        override fun run() {
+            if (!gamingConnected) return
+            reportGamingForeground()
+            gamingHandler.postDelayed(this, 2000)
+        }
+    }
+
     override fun onServiceConnected() {
         super.onServiceConnected()
         connected = true
+        gamingConnected = true
+        instance = WeakReference(this)
+        gamingHandler.removeCallbacks(gamingHeartbeat)
+        gamingHandler.post(gamingHeartbeat)
     }
 
     override fun onDestroy() {
         connected = false
+        gamingConnected = false
+        instance = null
+        gamingHandler.removeCallbacksAndMessages(null)
+        GamingBridge.foreground(this, "")
         super.onDestroy()
     }
 
@@ -45,11 +67,39 @@ class ForegroundDetectorService : AccessibilityService() {
         } ?: return
         if (packageName.isEmpty()) return
         Companion.publish(packageName)
+        reportGamingForeground()
     }
 
-    override fun onInterrupt() = Unit
+    private fun reportGamingForeground() {
+        if (!gamingConnected) {
+            GamingBridge.foreground(this, "")
+            return
+        }
+        val interactive = getSystemService(PowerManager::class.java)?.isInteractive == true
+        val window = if (interactive) windows.firstOrNull {
+            it.isFocused && it.type == AccessibilityWindowInfo.TYPE_APPLICATION
+        } else null
+        val root = window?.root
+        val packageName = try {
+            root?.packageName?.toString().orEmpty()
+        } finally {
+            root?.recycle()
+        }
+        GamingBridge.foreground(this, packageName)
+    }
+
+    override fun onInterrupt() {
+        GamingBridge.foreground(this, "")
+    }
 
     companion object {
+        private var instance: WeakReference<ForegroundDetectorService>? = null
+
+        fun refreshGaming() {
+            val service = instance?.get() ?: return
+            service.gamingHandler.post { service.reportGamingForeground() }
+        }
+
         @Volatile
         var connected = false
 

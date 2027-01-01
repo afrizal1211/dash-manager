@@ -128,8 +128,42 @@ and [repository audit](docs/ui-redesign-m1-2027-01-02.md) for scope and verifica
 
 ![UI foundation running on Xiaomi Dash MT6991](docs/verification-2027-01-02/primary-screens.jpg)
 
-These device captures show the current UI foundation. Screen restructuring,
-FPS providers, gaming analytics, and final QA remain in progress.
+These device captures show the UI foundation. Screen restructuring, additional
+FPS providers, and final QA remain in progress.
+
+## Games, recording, and analytics
+
+Open **Monitor → Games** to search installed applications, choose automatic
+overlay targets, and enable recording per game. **Auto-record all games**
+also recognizes Android game metadata and explicitly selected applications.
+Recording and overlay automation are independent and disabled by default.
+Launch normally or choose **Launch & record** for a single session.
+The existing Accessibility service detects the focused application; leaving
+the game or switching the screen off ends recording. Stop suppresses automatic
+recording until that application leaves the foreground.
+
+**Performance history** groups sessions by game. Open a game for sampled FPS
+statistics, coverage, temperatures, utilization, signed battery power, charts,
+session selection, and comparison. Export complete sessions as JSON through
+Android's document picker. Deletion requires confirmation and preserves active
+recordings. The daemon retains 30 completed sessions, samples every two seconds,
+and checkpoints active recordings every 30 seconds. Sessions split at 3600
+samples; interrupted checkpoints recover after a restart.
+
+Recorded FPS comes from FPSGO scheduler layers matched to the exact game
+process or a colon-suffixed subprocess. Missing or disagreeing matching layers
+produce unavailable FPS, not a substitute from another app. These are scheduler
+sample statistics, not measured presentation FPS or per-frame low statistics.
+Frame intervals are explicitly estimated as `1000 / FPS`. Recording does not
+change tuning profiles. Automatic overlays preserve overlays started manually.
+See the [gaming verification report](docs/gaming-verification-2027-01-02.md)
+for completed checks and remaining limitations.
+
+<p align="center">
+  <img src="docs/verification-2027-01-02/gaming-games.jpg" width="30%" alt="Games and automatic recording on MT6991" />
+  <img src="docs/verification-2027-01-02/gaming-history.jpg" width="30%" alt="Recorded game history on MT6991" />
+  <img src="docs/verification-2027-01-02/gaming-charts.jpg" width="30%" alt="Sampled FPS and temperature analytics on MT6991" />
+</p>
 
 ## Monitoring and floating overlay
 

@@ -15,6 +15,8 @@ use std::path::Path;
 /// One rendering layer as FPSGO reports it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Layer {
+    /// Rendering thread ID, required to associate a layer with a package.
+    pub tid: Option<u32>,
     /// The layer name as the compositor knows it, e.g. `com.game/com.game.MainActivity`.
     pub name: String,
     /// The frame rate the layer is delivering right now.
@@ -36,8 +38,8 @@ pub struct Report {
 ///
 /// The first line is a header and the last line may be a `dfps_ceiling:`
 /// trailer. Columns are found by name, so an extra or missing column does not
-/// shift the values, and a row whose FPS cells are not numbers reads as 0
-/// rather than failing the whole read.
+/// shift the values. Invalid or negative current rates are skipped rather
+/// than invented as zero.
 pub fn parse_status(text: &str) -> Report {
     let mut report = Report::default();
     let mut columns: Option<Vec<String>> = None;
@@ -74,9 +76,16 @@ pub fn parse_status(text: &str) -> Report {
                         .filter(|value| !value.is_empty())
                         .and_then(|value| value.parse::<i64>().ok())
                 };
+                let Some(current_fps) = parse("currentFPS").filter(|fps| (0..=1000).contains(fps))
+                else {
+                    continue;
+                };
                 report.layers.push(Layer {
+                    tid: at("tid")
+                        .and_then(|tid| tid.parse::<u32>().ok())
+                        .filter(|tid| *tid > 0),
                     name: name.to_string(),
-                    current_fps: parse("currentFPS").unwrap_or(0),
+                    current_fps,
                     target_fps: parse("targetFPS").unwrap_or(0),
                 });
             }
@@ -119,6 +128,45 @@ pub fn report() -> Result<Report, String> {
     Ok(parse_status(&raw))
 }
 
+/// Scheduler FPS for a package whose rendering thread still belongs to it.
+/// Truncated kernel names are not identities. Disagreeing matching layers
+/// remain unavailable rather than choosing the largest value.
+pub fn for_package(package: &str) -> Option<i64> {
+    if enabled() != Some(1) {
+        return None;
+    }
+    let report = report().ok()?;
+    attributed_fps(&report, package, |tid| {
+        std::fs::read(format!("/proc/{tid}/cmdline")).ok()
+    })
+}
+
+fn attributed_fps(
+    report: &Report,
+    package: &str,
+    mut command: impl FnMut(u32) -> Option<Vec<u8>>,
+) -> Option<i64> {
+    let mut matched = None;
+    for layer in &report.layers {
+        let Some(raw) = layer.tid.and_then(&mut command) else {
+            continue;
+        };
+        let name = std::str::from_utf8(raw.split(|byte| *byte == 0).next()?).ok()?;
+        if name != package
+            && !name
+                .strip_prefix(package)
+                .is_some_and(|tail| tail.starts_with(':'))
+        {
+            continue;
+        }
+        if matched.is_some_and(|fps| fps != layer.current_fps) {
+            return None;
+        }
+        matched = Some(layer.current_fps);
+    }
+    matched
+}
+
 /// The live per-process share list, busiest first.
 pub fn processes() -> Result<Vec<(u32, i64)>, String> {
     let raw = node::read(Path::new(dash::FPSGO_MINITOP))?;
@@ -155,6 +203,7 @@ dfps_ceiling:120\n";
         assert_eq!(
             report.layers[0],
             Layer {
+                tid: Some(3823),
                 name: "ndroid.systemui".into(),
                 current_fps: 0,
                 target_fps: 120,
@@ -172,9 +221,38 @@ dfps_ceiling:120\n";
     #[test]
     fn a_row_without_numbers_is_skipped_not_parsed_as_zero() {
         let report = parse_status("tid\tname\tcurrentFPS\ttargetFPS\n1\tgame\tn/a\t120\n");
-        assert_eq!(report.layers.len(), 1);
-        assert_eq!(report.layers[0].current_fps, 0);
-        assert_eq!(report.layers[0].target_fps, 120);
+        assert!(report.layers.is_empty());
+    }
+
+    #[test]
+    fn recording_requires_thread_identity_and_unambiguous_rates() {
+        let report =
+            parse_status("tid name currentFPS targetFPS\n1 game 60 120\n2 system 120 120\n");
+        let read = |tid| {
+            Some(if tid == 1 {
+                b"com.game:render\0args".to_vec()
+            } else {
+                b"com.game2\0".to_vec()
+            })
+        };
+        assert_eq!(attributed_fps(&report, "com.game", read), Some(60));
+        assert_eq!(attributed_fps(&report, "com.missing", read), None);
+        assert_eq!(attributed_fps(&report, "com.game", |_| None), None);
+        let ambiguous =
+            parse_status("tid name currentFPS targetFPS\n1 game 60 120\n2 game 90 120\n");
+        assert_eq!(
+            attributed_fps(&ambiguous, "com.game", |_| Some(b"com.game\0".to_vec())),
+            None
+        );
+        let same = parse_status("tid name currentFPS targetFPS\n1 game 60 120\n2 game 60 120\n");
+        assert_eq!(
+            attributed_fps(&same, "com.game", |_| Some(b"com.game\0".to_vec())),
+            Some(60)
+        );
+        let invalid = parse_status(
+            "tid name currentFPS targetFPS\n1 game -1 120\n2 game bad 120\n3 game 1001 120\n",
+        );
+        assert!(invalid.layers.is_empty());
     }
 
     #[test]

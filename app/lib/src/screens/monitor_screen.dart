@@ -9,6 +9,7 @@ import 'package:flutter/material.dart';
 
 import '../controller.dart';
 import '../ui.dart';
+import 'gaming_screen.dart';
 
 class MonitorScreen extends StatefulWidget {
   const MonitorScreen({super.key});
@@ -95,6 +96,39 @@ class _MonitorScreenState extends State<MonitorScreen> {
         final load = controller.metricDouble('load1');
 
         return [
+          SurfaceCard(
+            title: 'Gaming performance',
+            subtitle: 'Games, automatic recording, and session analytics',
+            leading: const Icon(Icons.sports_esports_outlined),
+            child: Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              children: [
+                FilledButton.tonalIcon(
+                  onPressed: () => Navigator.of(context).push(
+                    MaterialPageRoute<void>(
+                      builder: (_) => GamingScreen(client: controller.client),
+                    ),
+                  ),
+                  icon: const Icon(Icons.sports_esports_outlined),
+                  label: const Text('Games'),
+                ),
+                TextButton.icon(
+                  onPressed: () => Navigator.of(context).push(
+                    MaterialPageRoute<void>(
+                      builder: (_) => GamingScreen(
+                        client: controller.client,
+                        initialTab: 1,
+                      ),
+                    ),
+                  ),
+                  icon: const Icon(Icons.query_stats),
+                  label: const Text('Performance history'),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 12),
           if (controller.metricsError != controller.error)
             if (controller.metricsError case final message?) ...[
               ErrorBanner(message: message),

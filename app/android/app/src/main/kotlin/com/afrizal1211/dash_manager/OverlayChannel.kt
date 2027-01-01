@@ -36,6 +36,7 @@ object OverlayChannel {
                 )
             }
             "start" -> {
+                GamingBridge.manualOverlay(context, true)
                 if (!OverlayService.canDraw(context)) {
                     OverlayService.remember(context, false)
                     result.success(false)
@@ -49,6 +50,7 @@ object OverlayChannel {
                 result.success(dispatched)
             }
             "stop" -> {
+                GamingBridge.manualOverlay(context, false)
                 OverlayService.remember(context, false)
                 result.success(OverlayService.apply(context, false))
             }

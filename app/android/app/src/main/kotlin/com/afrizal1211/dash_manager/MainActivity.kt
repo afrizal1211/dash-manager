@@ -13,6 +13,7 @@ import java.util.concurrent.Executors
 
 class MainActivity : FlutterActivity() {
     private val appsWorker = Executors.newSingleThreadExecutor()
+    private val gaming by lazy { GamingChannel(this, appsWorker) }
     private var foregroundSink: EventChannel.EventSink? = null
   private val prefs by lazy { getSharedPreferences("dash_manager", MODE_PRIVATE) }
     private val foregroundListener: (String) -> Unit = { packageName ->
@@ -150,6 +151,9 @@ class MainActivity : FlutterActivity() {
                 OverlayChannel.handle(this, call, result)
             }
 
+        MethodChannel(messenger, "dash_manager/gaming")
+            .setMethodCallHandler { call, result -> gaming.handle(call, result) }
+
         EventChannel(messenger, "dash_manager/foreground")
             .setStreamHandler(object : EventChannel.StreamHandler {
                 override fun onListen(arguments: Any?, events: EventChannel.EventSink) {
@@ -165,7 +169,15 @@ class MainActivity : FlutterActivity() {
             })
     }
 
+    @Deprecated("Android activity result compatibility")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        if (!gaming.activityResult(requestCode, resultCode, data)) {
+            super.onActivityResult(requestCode, resultCode, data)
+        }
+    }
+
     override fun onDestroy() {
+        gaming.destroy()
         appsWorker.shutdown()
         ForegroundDetectorService.listener = null
         foregroundSink = null

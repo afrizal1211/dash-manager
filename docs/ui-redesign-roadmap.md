@@ -471,6 +471,38 @@ No display operation was applied during this check.
 M3 remains in progress: remaining advanced controls and device import/export
 of nonempty entries still need verification.
 
+### Priority addition: Games, recording, and analytics — 2027-01-02
+
+The requested Games, automatic recording, Performance History Logs, and Game
+Performance Analytics are implemented before resuming the remaining milestones.
+Monitor opens a dedicated Gaming route with Games and History tabs. Games uses
+installed application metadata, independent recording and overlay preferences,
+search and filters, normal launch, and one-off recording. History groups games,
+loads complete sessions, charts sampled telemetry, compares sessions, exports
+JSON through Android's document picker, and confirms deletion.
+
+The authenticated daemon owns recording, two-second sampling, bounded storage,
+30-second checkpoints, and interrupted-session recovery. Recordings use FPSGO
+layers matched to the exact game process or its colon-suffixed subprocesses.
+Unavailable or conflicting samples remain unavailable. Frame intervals are
+explicit estimates, and these statistics do not claim presentation FPS.
+
+All 155 Flutter, 136 Rust, and 13 Android unit tests pass. Flutter analysis,
+Clippy with warnings denied, formatting, ARM64 daemon, and release APK builds
+pass. Heavy builds use sequential execution, 4 GiB memory and 200% CPU limits.
+Live MT6991 checks cover automatic and manual recording, foreground exit, Stop
+suppression, screen-off completion, automatic overlays, manual overlay ownership,
+Accessibility disconnection, restart persistence, and checkpoint recovery.
+The exported four-session JSON matches all 26 selected samples. Final tuning
+settings and profile file hash match the baseline; automation and overlay are
+off, and the original Accessibility configuration is restored.
+
+The [verification report](gaming-verification-2027-01-02.md) contains device
+screenshots, the repeatable lifecycle check, and remaining QA limits. Broader
+battery and gameplay testing remains open. The pre-existing live overlay FPS
+attribution issue is not fixed by the stricter recording provider. M3's remaining
+advanced controls and nonempty device import/export verification remain pending.
+
 ### GPU clock telemetry correction — 2027-01-02
 
 Overview and Live Monitor shared a stale GPU clock source:

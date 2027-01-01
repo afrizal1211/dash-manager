@@ -107,6 +107,7 @@ fn serve() -> Result<(), String> {
         eprintln!("dashd: resume: {error}");
     }
     resampler_watchdog();
+    dash_manager_daemon::gaming::start_background();
     std::thread::spawn(|| {
         let mut screen_was_on = true;
         loop {

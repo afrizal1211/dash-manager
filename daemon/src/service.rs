@@ -1191,6 +1191,9 @@ pub fn handle(line: &str) -> String {
 
 fn handle_inner(line: &str) -> Result<Value, String> {
     let (verb, rest) = protocol::parse(line)?;
+    if rest == "gaming" || rest.starts_with("gaming.") {
+        return crate::gaming::handle(verb, rest);
+    }
     match verb {
         "GET" => get(rest),
         "SET" => set(rest),
