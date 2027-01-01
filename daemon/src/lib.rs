@@ -12,6 +12,7 @@ pub mod dash;
 pub mod diagnostics;
 pub mod display;
 pub mod display_studio;
+pub mod fps;
 pub mod gpu;
 pub mod lock;
 pub mod memory;

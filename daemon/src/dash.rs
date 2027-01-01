@@ -53,6 +53,15 @@ pub const GPU_GED_UPBOUND: &str = "/sys/kernel/ged/hal/custom_upbound_gpu_freq";
 /// MediaTek FPSGO frame scheduler switch.
 pub const FPSGO_ENABLE: &str = "/sys/kernel/fpsgo/common/fpsgo_enable";
 
+/// FPSGO's per-layer frame rate table, read-only.
+pub const FPSGO_STATUS: &str = "/sys/kernel/fpsgo/fstb/fpsgo_status";
+
+/// FPSGO's per-process load list, read-only.
+pub const FPSGO_MINITOP: &str = "/sys/kernel/fpsgo/minitop/list";
+
+/// GED GPU loading (`busy idle`), read-only.
+pub const GPU_UTILIZATION: &str = "/sys/kernel/ged/hal/gpu_utilization";
+
 /// Kernel swap aggressiveness.
 pub const SWAPPINESS: &str = "/proc/sys/vm/swappiness";
 

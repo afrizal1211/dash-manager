@@ -201,6 +201,18 @@ Map<String, dynamic> _zram() => {
   'compactionSupported': true,
 };
 
+Map<String, dynamic> _fps() => {
+  'ceiling': 120,
+  'layers': [
+    {'name': 'com.game/com.game.MainActivity', 'fps': 118, 'targetFps': 120},
+    {'name': 'ndroid.systemui', 'fps': 60, 'targetFps': 120},
+  ],
+  'processes': [
+    {'pid': 4321, 'percent': 76},
+  ],
+  'gpuLoadPercent': 43,
+};
+
 Map<String, dynamic> _thermal() => {
   'supported': true,
   'guardC': 0,
@@ -233,6 +245,7 @@ void mockDaemon({
     'GET thermal': 'OK ${jsonEncode(_thermal())}',
     'GET diagnostics': 'OK ${jsonEncode(_diagnostics())}',
     'GET daemon': 'OK {"device":"dash","version":"2"}',
+    'GET fps': 'OK ${jsonEncode(_fps())}',
     'ACTION diagnostics.clear': 'OK {"cleared": true}',
   };
   TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
@@ -1292,6 +1305,33 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Min 988 MHz'), findsOneWidget);
     expect(find.text('Max 1300 MHz'), findsOneWidget);
+    controller.dispose();
+  });
+
+  testWidgets('the FPS meter samples the daemon and shows its layers', (
+    tester,
+  ) async {
+    final sent = <String>[];
+    mockDaemon(sent: sent);
+    final controller = makeController();
+    await pumpApp(tester, controller);
+
+    await tester.tap(find.text('Performance'));
+    await tester.pumpAndSettle();
+
+    final meter = find.text('FPS meter');
+    await tester.scrollUntilVisible(
+      meter,
+      200,
+      scrollable: find.byType(Scrollable).first,
+    );
+    await tester.pumpAndSettle();
+
+    expect(sent, contains('GET fps'));
+    expect(find.text('com.game/com.game.MainActivity'), findsOneWidget);
+    expect(find.text('118 FPS'), findsOneWidget);
+    expect(find.text('43%'), findsOneWidget);
+    expect(find.text('pid 4321'), findsOneWidget);
     controller.dispose();
   });
 

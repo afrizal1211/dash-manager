@@ -558,12 +558,55 @@ class DashController extends ChangeNotifier {
   Map<String, dynamic> systemColors = const {};
   Map<String, dynamic> diagnosticsDetail = const {};
 
+  /// The last frame-rate sample, refreshed on demand by the FPS meter.
+  Map<String, dynamic> fpsDetail = const {};
+
   /// The GPU governors the Mali driver publishes.
   List<String> get gpuGovernors =>
       (gpuDetail['governors'] as List?)
           ?.map((value) => value.toString())
           .toList() ??
       const [];
+
+  /// One rendering layer from the FPS meter: a name and its frame rate.
+  List<Map<String, dynamic>> get fpsLayers =>
+      ((fpsDetail['layers'] as List?) ?? const [])
+          .whereType<Map<String, dynamic>>()
+          .toList();
+
+  /// The panel frame-rate ceiling FPSGO reports, when it states one.
+  int? get fpsCeiling => (fpsDetail['ceiling'] as num?)?.toInt();
+
+  /// GPU busy percentage at the last sample.
+  int? get gpuLoadPercent => (fpsDetail['gpuLoadPercent'] as num?)?.toInt();
+
+  /// The busiest processes at the last sample: `(pid, share percent)`.
+  List<(int, int)> get fpsProcesses =>
+      ((fpsDetail['processes'] as List?) ?? const [])
+          .whereType<Map<String, dynamic>>()
+          .map(
+            (row) => (
+              (row['pid'] as num?)?.toInt() ?? 0,
+              (row['percent'] as num?)?.toInt() ?? 0,
+            ),
+          )
+          .where((row) => row.$1 > 0)
+          .toList();
+
+  /// Read one frame-rate sample without touching the rest of the state.
+  ///
+  /// The meter polls this, so it deliberately skips [refresh]: re-reading a
+  /// dozen hardware nodes every second would cost more than the meter needs.
+  Future<void> sampleFps() async {
+    final answer = await client.request('GET', 'fps');
+    if (answer case DaemonOk(:final value)) {
+      fpsDetail = value as Map<String, dynamic>? ?? const {};
+      notifyListeners();
+    } else if (answer case DaemonError(:final message)) {
+      error = message;
+      notifyListeners();
+    }
+  }
 
   /// Read all live state in parallel.
   Future<void> refresh() async {

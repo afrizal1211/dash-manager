@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 
 import '../controller.dart';
 import '../ui.dart';
+import 'fps_meter_card.dart';
 
 class PerformanceScreen extends StatelessWidget {
   const PerformanceScreen({super.key});
@@ -122,6 +123,8 @@ class PerformanceScreen extends StatelessWidget {
               ],
             ),
           ),
+          const SizedBox(height: 12),
+          FpsMeterCard(controller: controller),
           const SizedBox(height: 12),
           SurfaceCard(
             title: 'MediaTek FPSGO',

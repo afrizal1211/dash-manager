@@ -1341,6 +1341,29 @@ fn get(target: &str) -> Result<Value, String> {
             "supported": Path::new(dash::FPSGO_ENABLE).exists(),
             "enabled": node::read_number(Path::new(dash::FPSGO_ENABLE)).ok(),
         })),
+        "fps" => {
+            // A meter is a readout, not a control: an unreadable node is
+            // reported as missing data so the rest of the report still shows.
+            let report = crate::fps::report().unwrap_or_default();
+            Ok(json!({
+                "ceiling": report.ceiling,
+                "layers": report
+                    .layers
+                    .iter()
+                    .map(|layer| json!({
+                        "name": layer.name,
+                        "fps": layer.current_fps,
+                        "targetFps": layer.target_fps,
+                    }))
+                    .collect::<Vec<Value>>(),
+                "processes": crate::fps::processes()
+                    .unwrap_or_default()
+                    .into_iter()
+                    .map(|(pid, percent)| json!({"pid": pid, "percent": percent}))
+                    .collect::<Vec<Value>>(),
+                "gpuLoadPercent": crate::fps::gpu_utilization().ok(),
+            }))
+        }
         "thermal" => Ok(json!({
             "supported": crate::thermal_guard::supported(),
             "guardC": service.thermal_guard,
