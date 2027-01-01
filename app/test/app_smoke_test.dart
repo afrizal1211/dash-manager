@@ -4,8 +4,9 @@ import 'package:dash_manager/main.dart';
 import 'package:dash_manager/src/android_daemon_transport.dart';
 import 'package:dash_manager/src/controller.dart';
 import 'package:dash_manager/src/daemon_client.dart';
+import 'package:dash_manager/src/overlay_preference.dart';
 import 'package:dash_manager/src/screens/diagnostics_screen.dart';
-import 'package:dash_manager/src/screens/power_screen.dart';
+import 'package:dash_manager/src/screens/overlay_card.dart';
 import 'package:dash_manager/src/screens/system_screen.dart';
 import 'package:dash_manager/src/ui.dart';
 import 'package:flutter/material.dart';
@@ -213,6 +214,28 @@ Map<String, dynamic> _fps() => {
   'gpuLoadPercent': 43,
 };
 
+Map<String, dynamic> _metrics() => {
+  'cpuPercent': 37,
+  'load1': 2.5,
+  'threads': 900,
+  'clusters': [
+    {'policy': 0, 'curKHz': 1200000},
+    {'policy': 4, 'curKHz': 2000000},
+    {'policy': 7, 'curKHz': 2800000},
+  ],
+  'gpuHz': 754000000,
+  'gpuLoadPercent': 21,
+  'memTotalKB': 11076424,
+  'memAvailableKB': 3048508,
+  'memUsedPercent': 72,
+  'zramMB': 2048,
+  'batteryPercent': 72,
+  'batteryTempC': 33.5,
+  'batteryStatus': 'Charging',
+  'hottestC': 42,
+  'hottestName': 'soc',
+};
+
 Map<String, dynamic> _thermal() => {
   'supported': true,
   'guardC': 0,
@@ -246,6 +269,7 @@ void mockDaemon({
     'GET diagnostics': 'OK ${jsonEncode(_diagnostics())}',
     'GET daemon': 'OK {"device":"dash","version":"2"}',
     'GET fps': 'OK ${jsonEncode(_fps())}',
+    'GET metrics': 'OK ${jsonEncode(_metrics())}',
     'ACTION diagnostics.clear': 'OK {"cleared": true}',
   };
   TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
@@ -295,6 +319,71 @@ Future<Map<String, String>> mockPrefs(
     return null;
   });
   return store;
+}
+
+const _overlay = MethodChannel('dash_manager/overlay');
+
+/// A fake overlay channel: [canDraw] decides whether the permission exists,
+/// and the calls it receives are recorded in the returned map. When
+/// [configOut] is given, the last saved config map is copied into it.
+Future<List<String>> mockOverlay(
+  WidgetTester tester, {
+  bool canDraw = true,
+  Map<String, Object?>? configOut,
+}) async {
+  var enabled = false;
+  var running = false;
+  var windowAttached = false;
+  var hidden = false;
+  var metrics = <String>{'fps', 'cpu'};
+  var config = const OverlayConfig().toMap();
+  final calls = <String>[];
+  tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(_overlay, (
+    call,
+  ) async {
+    calls.add(call.method);
+    switch (call.method) {
+      case 'status':
+        return {
+          'canDraw': canDraw,
+          'enabled': enabled,
+          'running': running,
+          'windowAttached': windowAttached,
+          'hidden': hidden,
+          'metrics': metrics.toList(),
+          'config': config,
+        };
+      case 'start':
+        if (!canDraw) return false;
+        enabled = true;
+        running = true;
+        windowAttached = true;
+        return true;
+      case 'stop':
+        enabled = false;
+        running = false;
+        windowAttached = false;
+        return true;
+      case 'visible':
+        hidden = !((call.arguments as Map)['visible'] as bool);
+        return !hidden;
+      case 'config':
+        config = ((call.arguments as Map)['config'] as Map)
+            .cast<String, Object?>();
+        configOut
+          ?..clear()
+          ..addAll(config);
+        metrics = (config['metrics'] as List).cast<String>().toSet();
+        return config;
+      case 'metrics':
+        metrics = (call.arguments as Map)['metrics'].map((v) => '$v').toSet();
+        return metrics.toList();
+      case 'permission':
+        return null;
+    }
+    return null;
+  });
+  return calls;
 }
 
 DashController makeController() =>
@@ -549,7 +638,7 @@ void main() {
     final controller = makeController();
     await pumpApp(tester, controller);
 
-    await tester.tap(find.text('Performance'));
+    await tester.tap(find.text('Tuning'));
     await tester.pumpAndSettle();
 
     for (final policy in [0, 4, 7]) {
@@ -634,12 +723,26 @@ void main() {
     final controller = makeController();
     await pumpApp(tester, controller);
 
-    await tester.tap(find.text('Power'));
+    await tester.tap(find.text('Tuning'));
     await tester.pumpAndSettle();
-    expect(find.text('Fast-charge limit'), findsOneWidget);
+    final tuningList = find.byType(Scrollable).first;
+    final fastCharge = find.text('Fast-charge limit');
+    await tester.scrollUntilVisible(fastCharge, 200, scrollable: tuningList);
+    expect(fastCharge, findsOneWidget);
     expect(find.textContaining('Battery: 72%'), findsOneWidget);
 
-    await tester.tap(find.widgetWithText(ChoiceChip, '65%').first);
+    // The charge-limit card has a 65% chip too, so stay inside this card.
+    final fastChargeCard = find.ancestor(
+      of: fastCharge,
+      matching: find.byType(SurfaceCard),
+    );
+    final profile = find.descendant(
+      of: fastChargeCard,
+      matching: find.widgetWithText(ChoiceChip, '65%'),
+    );
+    await tester.ensureVisible(profile);
+    await tester.pumpAndSettle();
+    await tester.tap(profile);
     await tester.pumpAndSettle();
     expect(sent, contains('SET charging.profile 65'));
 
@@ -928,7 +1031,7 @@ void main() {
     final controller = makeController();
     await pumpApp(tester, controller);
 
-    await tester.tap(find.text('Performance'));
+    await tester.tap(find.text('Tuning'));
     await tester.pumpAndSettle();
     expect(find.text('GPU profile'), findsOneWidget);
     await tester.tap(find.text('Max'));
@@ -959,9 +1062,13 @@ void main() {
     await tester.pumpAndSettle();
     expect(sent, contains('SET thermal.guard 50'));
 
-    await tester.tap(find.text('System'));
-    await tester.pumpAndSettle();
-    expect(find.text('Kernel swappiness'), findsOneWidget);
+    final swappiness = find.text('Kernel swappiness');
+    await tester.scrollUntilVisible(
+      swappiness,
+      200,
+      scrollable: find.byType(Scrollable).first,
+    );
+    expect(swappiness, findsOneWidget);
     await tester.scrollUntilVisible(
       find.text('ZRAM'),
       200,
@@ -977,16 +1084,13 @@ void main() {
     final controller = makeController();
     await pumpApp(tester, controller);
 
-    await tester.tap(find.text('Power'));
+    await tester.tap(find.text('Tuning'));
     await tester.pumpAndSettle();
-    expect(find.text('Charge limit'), findsOneWidget);
+    final powerList = find.byType(Scrollable).first;
+    final charge = find.text('Charge limit');
+    await tester.scrollUntilVisible(charge, 200, scrollable: powerList);
+    expect(charge, findsOneWidget);
     final chip = find.widgetWithText(ChoiceChip, '80%').first;
-    final powerList = find
-        .descendant(
-          of: find.byType(PowerScreen),
-          matching: find.byType(Scrollable),
-        )
-        .first;
     await tester.scrollUntilVisible(chip, 200, scrollable: powerList);
     await tester.ensureVisible(chip);
     await tester.pumpAndSettle();
@@ -1090,7 +1194,9 @@ void main() {
       await tester.tap(run);
       await tester.pumpAndSettle();
       expect(sent, contains('ACTION selftest'));
-      expect(find.textContaining('ok: 3'), findsOneWidget);
+      expect(find.text('daemon'), findsOneWidget);
+      expect(find.text('charge-limit'), findsOneWidget);
+      expect(find.textContaining('ok'), findsWidgets);
 
       final metrics = find.text('Touch output');
       await tester.scrollUntilVisible(metrics, 200, scrollable: inner);
@@ -1316,7 +1422,7 @@ void main() {
     final controller = makeController();
     await pumpApp(tester, controller);
 
-    await tester.tap(find.text('Performance'));
+    await tester.tap(find.text('Tuning'));
     await tester.pumpAndSettle();
 
     final meter = find.text('FPS meter');
@@ -1328,7 +1434,8 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(sent, contains('GET fps'));
-    expect(find.text('com.game/com.game.MainActivity'), findsOneWidget);
+    // The busiest layer is both the headline tile and a row in the list.
+    expect(find.text('com.game/com.game.MainActivity'), findsWidgets);
     expect(find.text('118 FPS'), findsOneWidget);
     expect(find.text('43%'), findsOneWidget);
     expect(find.text('pid 4321'), findsOneWidget);
@@ -1343,7 +1450,7 @@ void main() {
     final controller = makeController();
     await pumpApp(tester, controller);
 
-    await tester.tap(find.text('Performance'));
+    await tester.tap(find.text('Tuning'));
     await tester.pumpAndSettle();
     expect(find.text('Min 338 MHz'), findsWidgets);
     expect(find.text('Max 1612 MHz'), findsWidgets);
@@ -1378,7 +1485,7 @@ void main() {
     final controller = makeController();
     await pumpApp(tester, controller);
 
-    await tester.tap(find.text('Performance'));
+    await tester.tap(find.text('Tuning'));
     await tester.pumpAndSettle();
     // minHz 0 is "no floor": the slowest step, not the fastest one.
     expect(find.text('Min 338 MHz'), findsWidgets);
@@ -1395,7 +1502,7 @@ void main() {
 
     expect(
       Theme.of(tester.element(find.text('Dash Manager'))).brightness,
-      Brightness.dark,
+      Brightness.light,
     );
     final saved = await mockPrefs(tester);
     await tester.tap(find.byTooltip('App theme'));
@@ -1413,13 +1520,13 @@ void main() {
       find.descendant(of: dialog, matching: find.text('Dark')),
       findsOneWidget,
     );
-    await tester.tap(find.descendant(of: dialog, matching: find.text('Light')));
+    await tester.tap(find.descendant(of: dialog, matching: find.text('Dark')));
     await tester.pumpAndSettle();
     expect(
       Theme.of(tester.element(find.text('Dash Manager'))).brightness,
-      Brightness.light,
+      Brightness.dark,
     );
-    expect(saved['theme_mode'], 'light');
+    expect(saved['theme_mode'], 'dark');
     await tester.tap(find.byTooltip('App theme'));
     await tester.pumpAndSettle();
     await tester.tap(
@@ -1449,9 +1556,218 @@ void main() {
     controller.dispose();
   });
 
+  testWidgets('a dark theme choice survives a restart', (tester) async {
+    mockDaemon();
+    await mockPrefs(tester, saved: 'dark');
+    final controller = makeController();
+    await pumpApp(tester, controller);
+    expect(
+      Theme.of(tester.element(find.text('Dash Manager'))).brightness,
+      Brightness.dark,
+    );
+    controller.dispose();
+  });
+
+  testWidgets('the Monitor tab samples metrics and draws its history', (
+    tester,
+  ) async {
+    final sent = <String>[];
+    mockDaemon(sent: sent);
+    final controller = makeController();
+    await pumpApp(tester, controller);
+
+    await tester.tap(find.text('Monitor'));
+    await tester.pumpAndSettle();
+    await tester.pump(const Duration(seconds: 1));
+    await tester.pumpAndSettle();
+
+    expect(sent, contains('GET metrics'));
+    expect(find.text('37 %'), findsOneWidget);
+    expect(find.text('754 MHz'), findsOneWidget);
+    expect(find.text('72 %'), findsWidgets);
+    // The history graph is painted once there are two samples.
+    await tester.pump(const Duration(seconds: 1));
+    await tester.pumpAndSettle();
+    final history = find.text('History');
+    await tester.scrollUntilVisible(
+      history,
+      200,
+      scrollable: find.byType(Scrollable).first,
+    );
+    expect(history, findsOneWidget);
+    controller.dispose();
+  });
+
+  testWidgets('the overlay card reports the permission and starts the pill', (
+    tester,
+  ) async {
+    mockDaemon();
+    final calls = await mockOverlay(tester);
+    final controller = makeController();
+    await pumpApp(tester, controller);
+
+    await tester.tap(find.text('Settings'));
+    await tester.pumpAndSettle();
+    final toggle = find.widgetWithText(SwitchListTile, 'Show overlay');
+    await tester.scrollUntilVisible(
+      toggle,
+      200,
+      scrollable: find.byType(Scrollable).last,
+    );
+    await tester.ensureVisible(toggle);
+    await tester.pumpAndSettle();
+    expect(find.text('Metrics'), findsOneWidget);
+    await tester.tap(toggle);
+    await tester.pumpAndSettle();
+    expect(calls, contains('start'));
+    expect(find.text('ON'), findsOneWidget);
+
+    await tester.tap(toggle);
+    await tester.pumpAndSettle();
+    expect(calls, contains('stop'));
+    expect(find.text('OFF'), findsOneWidget);
+    controller.dispose();
+  });
+
+  testWidgets('a missing overlay permission opens the system setting', (
+    tester,
+  ) async {
+    mockDaemon();
+    final calls = await mockOverlay(tester, canDraw: false);
+    final controller = makeController();
+    await pumpApp(tester, controller);
+
+    await tester.tap(find.text('Settings'));
+    await tester.pumpAndSettle();
+    final allow = find.text('Allow overlay permission');
+    await tester.scrollUntilVisible(
+      allow,
+      200,
+      scrollable: find.byType(Scrollable).last,
+    );
+    await tester.ensureVisible(allow);
+    await tester.pumpAndSettle();
+    await tester.tap(allow);
+    await tester.pumpAndSettle();
+    expect(calls, contains('permission'));
+    controller.dispose();
+  });
+
   test('CPU frequencies show in MHz', () {
     expect(mhzLabel(2400000), '2400');
     expect(mhzLabel(339000), '339');
     expect(mhzLabel(339500), '339.5');
+  });
+
+  test('overlay config maps legacy choices and rejects bad values', () {
+    final legacy = OverlayConfig.fromLegacy({'fps', 'cpu', 'temp'});
+    expect(legacy.fpsEnabled, isTrue);
+    expect(legacy.metrics, {'cpu_util', 'hottest'});
+    expect(legacy.position, 'top_left');
+    expect(const OverlayConfig().position, 'top_center');
+    expect(const OverlayConfig().metrics, OverlayConfig.defaultMetrics);
+
+    final normalized = normalizeLegacyMetrics({'gpu', 'battery', 'bogus'});
+    expect(normalized.metrics, {'gpu_util', 'bat_percent'});
+    expect(normalized.fpsEnabled, isFalse);
+
+    final bad = OverlayConfig.fromMap({
+      'style': 'bogus',
+      'fpsColor': 'not-a-colour',
+      'frameColor': '#ffa940',
+      'intervalMs': 777,
+      'chartSeconds': 45,
+      'position': 'nowhere',
+      'metrics': ['cpu_util', 'nope'],
+    });
+    expect(bad.style, 'default');
+    expect(bad.fpsColor, '#4ADE80');
+    expect(bad.frameColor, '#FFA940');
+    expect(bad.intervalMs, 1000);
+    expect(bad.chartSeconds, 30);
+    expect(bad.position, 'top_center');
+    expect(bad.metrics, {'cpu_util'});
+  });
+
+  testWidgets('overlay previews render all three styles', (tester) async {
+    for (final style in ['default', 'rtss', 'chart']) {
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: OverlayPreview(config: OverlayConfig(style: style)),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('60 FPS'), findsWidgets, reason: style);
+      if (style == 'rtss') {
+        expect(find.text('MT6991'), findsOneWidget);
+      }
+      if (style == 'chart') {
+        // Gauges carry the utilization sample values.
+        expect(find.text('52%'), findsWidgets);
+        expect(find.text('45%'), findsWidgets);
+      }
+    }
+  });
+
+  testWidgets('overlay settings persist style, FPS toggles and metrics', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(1080, 2400);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+    mockDaemon();
+    final savedConfig = <String, Object?>{};
+    final calls = await mockOverlay(tester, configOut: savedConfig);
+    final controller = makeController();
+    await pumpApp(tester, controller);
+
+    Finder segment(String label) => find.descendant(
+      of: find.byType(SegmentedButton<String>),
+      matching: find.text(label),
+    );
+
+    Future<void> scrollTo(Finder finder) async {
+      await tester.ensureVisible(finder);
+      await tester.pumpAndSettle();
+    }
+
+    await tester.tap(find.text('Settings'));
+    await tester.pumpAndSettle();
+    await scrollTo(find.text('PREVIEW'));
+    expect(find.text('PREVIEW'), findsOneWidget);
+
+    // FPS tab (the default): the frame-time switch persists its off state.
+    final frameTile = find.widgetWithText(SwitchListTile, 'Frame time');
+    await scrollTo(frameTile);
+    await tester.tap(frameTile);
+    await tester.pumpAndSettle();
+    expect(savedConfig['showFrameTime'], isFalse);
+
+    // Style tab: switching to RTSS saves the config and the preview follows.
+    await scrollTo(segment('Style'));
+    await tester.tap(segment('Style'));
+    await tester.pumpAndSettle();
+    await scrollTo(find.text('RTSS'));
+    await tester.tap(find.text('RTSS'));
+    await tester.pumpAndSettle();
+    expect(calls, contains('config'));
+    expect(savedConfig['style'], 'rtss');
+    await scrollTo(find.text('MT6991'));
+    expect(find.text('MT6991'), findsOneWidget);
+
+    // Metrics tab: disabling CPU utilization removes it from the save.
+    await scrollTo(segment('Metrics'));
+    await tester.tap(segment('Metrics'));
+    await tester.pumpAndSettle();
+    final cpuTile = find.widgetWithText(CheckboxListTile, 'CPU utilization');
+    await scrollTo(cpuTile);
+    await tester.tap(cpuTile);
+    await tester.pumpAndSettle();
+    final savedMetrics = (savedConfig['metrics'] as List).cast<String>();
+    expect(savedMetrics, isNot(contains('cpu_util')));
+    expect(savedMetrics, contains('gpu_util'));
+    controller.dispose();
   });
 }

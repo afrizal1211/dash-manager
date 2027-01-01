@@ -1,4 +1,4 @@
-/// GPU and CPU performance controls.
+/// GPU, CPU, memory and thermal controls, plus the FPS meter.
 library;
 
 import 'package:flutter/material.dart';
@@ -6,9 +6,11 @@ import 'package:flutter/material.dart';
 import '../controller.dart';
 import '../ui.dart';
 import 'fps_meter_card.dart';
+import 'power_screen.dart';
+import 'system_screen.dart';
 
-class PerformanceScreen extends StatelessWidget {
-  const PerformanceScreen({super.key});
+class TuningScreen extends StatelessWidget {
+  const TuningScreen({super.key});
 
   @override
   Widget build(BuildContext context) {
@@ -157,6 +159,8 @@ class PerformanceScreen extends StatelessWidget {
               style: Theme.of(context).textTheme.bodySmall,
             ),
           ),
+          const SystemSection(),
+          const PowerSection(),
         ];
       },
     );

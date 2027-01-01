@@ -561,6 +561,9 @@ class DashController extends ChangeNotifier {
   /// The last frame-rate sample, refreshed on demand by the FPS meter.
   Map<String, dynamic> fpsDetail = const {};
 
+  /// The last hardware snapshot, refreshed on demand by the monitors.
+  Map<String, dynamic> metricsDetail = const {};
+
   /// The GPU governors the Mali driver publishes.
   List<String> get gpuGovernors =>
       (gpuDetail['governors'] as List?)
@@ -601,6 +604,37 @@ class DashController extends ChangeNotifier {
     final answer = await client.request('GET', 'fps');
     if (answer case DaemonOk(:final value)) {
       fpsDetail = value as Map<String, dynamic>? ?? const {};
+      notifyListeners();
+    } else if (answer case DaemonError(:final message)) {
+      error = message;
+      notifyListeners();
+    }
+  }
+
+  /// Whether FPSGO is scheduling frames at the last sample.
+  bool? get fpsgoEnabled => switch (fpsDetail['fpsgoEnabled']) {
+    final num value => value != 0,
+    _ => null,
+  };
+
+  /// The last hardware snapshot, as the daemon reported it.
+  Map<String, dynamic> get metrics => metricsDetail;
+
+  /// One number from the last snapshot, or null when the kernel has no such node.
+  int? metric(String key) => (metricsDetail[key] as num?)?.toInt();
+
+  /// One decimal number from the last snapshot.
+  double? metricDouble(String key) => (metricsDetail[key] as num?)?.toDouble();
+
+  /// Read one hardware snapshot without touching the rest of the state.
+  ///
+  /// Monitors poll this once a second, so it intentionally skips [refresh]:
+  /// re-reading a dozen hardware nodes per tick would cost more than the
+  /// snapshot itself.
+  Future<void> sampleMetrics() async {
+    final answer = await client.request('GET', 'metrics');
+    if (answer case DaemonOk(:final value)) {
+      metricsDetail = value as Map<String, dynamic>? ?? const {};
       notifyListeners();
     } else if (answer case DaemonError(:final message)) {
       error = message;

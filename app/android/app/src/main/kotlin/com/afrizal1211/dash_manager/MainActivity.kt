@@ -88,6 +88,11 @@ class MainActivity : FlutterActivity() {
                 }
             }
 
+        MethodChannel(messenger, "dash_manager/overlay")
+            .setMethodCallHandler { call, result ->
+                OverlayChannel.handle(this, call, result)
+            }
+
         EventChannel(messenger, "dash_manager/foreground")
             .setStreamHandler(object : EventChannel.StreamHandler {
                 override fun onListen(arguments: Any?, events: EventChannel.EventSink) {

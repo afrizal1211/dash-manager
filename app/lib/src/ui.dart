@@ -1,7 +1,8 @@
 // Shared visual language for Dash Manager.
 //
-// Hardware-first Material 3: live numbers first, clear ownership state, one
-// card language across every screen, dark and light palettes.
+// Rodin Essential direction: light by default, soft pastel gradients, big
+// bold titles, uppercase section labels, coloured rounded icon chips and one
+// card language across every screen, in light and AMOLED dark.
 library;
 
 import 'dart:async';
@@ -17,7 +18,7 @@ enum DashThemeChoice { system, light, dark }
 /// Holds the active theme choice and notifies the app when it changes.
 class DashThemeController extends ChangeNotifier {
   DashThemeController({
-    DashThemeChoice initial = DashThemeChoice.dark,
+    DashThemeChoice initial = DashThemeChoice.light,
     this.onChanged,
   }) : _choice = initial;
 
@@ -46,6 +47,10 @@ class DashThemeScope extends InheritedNotifier<DashThemeController> {
 
   static DashThemeController? maybeOf(BuildContext context) =>
       context.dependOnInheritedWidgetOfExactType<DashThemeScope>()?.notifier;
+
+  /// The theme controller, which the settings screen always has.
+  static DashThemeController of(BuildContext context) =>
+      maybeOf(context) ?? DashThemeController();
 }
 
 /// Stores the theme choice in Android's SharedPreferences.
@@ -127,11 +132,23 @@ String mhzLabel(int khz) {
       : mhz.toStringAsFixed(1);
 }
 
+/// The accent set every card, chip and dot can pick from.
+abstract final class DashAccents {
+  static const azure = Color(0xFF59BCFF);
+  static const cyan = Color(0xFF00E5FF);
+  static const mint = Color(0xFF38E598);
+  static const violet = Color(0xFFB087FF);
+  static const amber = Color(0xFFFFA048);
+  static const rose = Color(0xFFFF5376);
+  static const titanium = Color(0xFFD0D7DE);
+
+  static const all = <Color>[azure, cyan, mint, violet, amber, rose, titanium];
+}
+
 /// The app palette for one brightness.
 ///
 /// Every screen reads it through [DashPalette.of] so both themes stay in one
-/// place. The dark palette is the original Dash Manager answer; the light one
-/// keeps the same semantic roles on a light surface.
+/// place. Light is the default; dark is the AMOLED black theme.
 @immutable
 class DashPalette {
   const DashPalette({
@@ -145,35 +162,35 @@ class DashPalette {
     required this.accent,
     required this.warn,
     required this.danger,
+    this.secondary = const Color(0xFF4CDEB6),
   });
 
-  // Material 3 Expressive tones taken from the RvKernel Manager reference:
-  // near-black page, raised violet-grey cards, pale lavender on-primary text,
-  // blue primary container and warm coral tertiary.
   static const dark = DashPalette(
     brightness: Brightness.dark,
-    background: Color(0xFF0E0E12),
-    surface: Color(0xFF4D4162),
-    surfaceHigh: Color(0xFF2D2839),
-    line: Color(0xFF4A4458),
-    text: Color(0xFFE0E3E8),
-    muted: Color(0xFFC7C2D6),
-    accent: Color(0xFF97CCF8),
-    warn: Color(0xFFF0B8A0),
-    danger: Color(0xFFFFB4AB),
+    background: Color(0xFF000000),
+    surface: Color(0xFF000000),
+    surfaceHigh: Color(0xFF080808),
+    line: Color(0xFF1C1C1C),
+    text: Color(0xFFF4F7FB),
+    muted: Color(0xFFAEB8C5),
+    accent: Color(0xFF59BCFF),
+    warn: Color(0xFFFFB95E),
+    danger: Color(0xFFFF5376),
+    secondary: Color(0xFF4CDEB6),
   );
 
   static const light = DashPalette(
     brightness: Brightness.light,
-    background: Color(0xFFF6F3FA),
-    surface: Color(0xFFEAD9FF),
-    surfaceHigh: Color(0xFFEDEDF2),
-    line: Color(0xFFCAC4D0),
-    text: Color(0xFF1C1B20),
-    muted: Color(0xFF49454F),
-    accent: Color(0xFF0B5C86),
-    warn: Color(0xFF8A4A30),
-    danger: Color(0xFFBA1A1A),
+    background: Color(0xFFF4F7FB),
+    surface: Color(0xFFFCFDFF),
+    surfaceHigh: Color(0xFFEEF3F8),
+    line: Color(0xFFD2DCE7),
+    text: Color(0xFF111925),
+    muted: Color(0xFF566477),
+    accent: Color(0xFF087AC7),
+    warn: Color(0xFFB8730A),
+    danger: Color(0xFFC6283F),
+    secondary: Color(0xFF078F79),
   );
 
   static DashPalette of(BuildContext context) =>
@@ -207,10 +224,13 @@ class DashPalette {
 
   /// Error state.
   final Color danger;
+
+  /// Secondary accent used by hero gradients and healthy readouts.
+  final Color secondary;
 }
 
-/// Dark and light Material 3 theme.
-ThemeData dashTheme({Brightness brightness = Brightness.dark}) {
+/// Light and dark Material 3 themes.
+ThemeData dashTheme({Brightness brightness = Brightness.light}) {
   final palette = brightness == Brightness.light
       ? DashPalette.light
       : DashPalette.dark;
@@ -221,6 +241,8 @@ ThemeData dashTheme({Brightness brightness = Brightness.dark}) {
       ).copyWith(
         primary: palette.accent,
         onPrimary: Colors.white,
+        secondary: palette.secondary,
+        tertiary: palette.warn,
         error: palette.danger,
         surface: palette.surface,
         onSurface: palette.text,
@@ -246,8 +268,9 @@ ThemeData dashTheme({Brightness brightness = Brightness.dark}) {
       scrolledUnderElevation: 0,
       titleTextStyle: TextStyle(
         color: palette.text,
-        fontSize: 20,
-        fontWeight: FontWeight.w700,
+        fontSize: 25,
+        fontWeight: FontWeight.w900,
+        letterSpacing: -0.5,
       ),
     ),
     navigationBarTheme: NavigationBarThemeData(
@@ -286,17 +309,14 @@ ThemeData dashTheme({Brightness brightness = Brightness.dark}) {
       elevation: 0,
       margin: EdgeInsets.zero,
       clipBehavior: Clip.antiAlias,
-      shape: RoundedRectangleBorder(
-        // Material 3 Expressive extraLarge shape, like the RvKernel cards.
-        borderRadius: BorderRadius.circular(28),
-      ),
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(22)),
     ),
     chipTheme: ChipThemeData(
       backgroundColor: palette.surfaceHigh,
       selectedColor: palette.accent.withValues(alpha: 0.2),
       disabledColor: palette.surfaceHigh,
       side: BorderSide(color: palette.line),
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(11)),
       labelStyle: TextStyle(color: palette.text, fontSize: 12),
     ),
     sliderTheme: SliderThemeData(
@@ -321,11 +341,11 @@ ThemeData dashTheme({Brightness brightness = Brightness.dark}) {
       filled: true,
       fillColor: palette.surfaceHigh,
       border: OutlineInputBorder(
-        borderRadius: BorderRadius.circular(12),
+        borderRadius: BorderRadius.circular(14),
         borderSide: BorderSide(color: palette.line),
       ),
       enabledBorder: OutlineInputBorder(
-        borderRadius: BorderRadius.circular(12),
+        borderRadius: BorderRadius.circular(14),
         borderSide: BorderSide(color: palette.line),
       ),
     ),
@@ -334,17 +354,20 @@ ThemeData dashTheme({Brightness brightness = Brightness.dark}) {
       surfaceTintColor: Colors.transparent,
       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(24)),
     ),
+    dividerTheme: DividerThemeData(color: palette.line, thickness: 0.8),
     listTileTheme: ListTileThemeData(iconColor: palette.accent),
     textTheme: TextTheme(
       titleLarge: TextStyle(
         color: palette.text,
         fontSize: 22,
-        fontWeight: FontWeight.w700,
+        fontWeight: FontWeight.w800,
+        letterSpacing: -0.3,
       ),
       titleMedium: TextStyle(
         color: palette.text,
         fontSize: 16,
-        fontWeight: FontWeight.w600,
+        fontWeight: FontWeight.w700,
+        letterSpacing: -0.15,
       ),
       bodyMedium: TextStyle(color: palette.text, fontSize: 14),
       bodySmall: TextStyle(color: palette.muted, fontSize: 12),
@@ -363,7 +386,7 @@ class ScreenList extends StatelessWidget {
   Widget build(BuildContext context) {
     return DashView(
       builder: (context, controller) => ListView(
-        padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
+        padding: const EdgeInsets.fromLTRB(16, 10, 16, 28),
         children: [
           if (controller.error != null) ...[
             ErrorBanner(message: controller.error!),
@@ -376,7 +399,7 @@ class ScreenList extends StatelessWidget {
   }
 }
 
-/// A section heading above a group of cards.
+/// A section heading above a group of cards: small, uppercase, wide track.
 class SectionHeader extends StatelessWidget {
   const SectionHeader({super.key, required this.title, this.subtitle});
 
@@ -387,7 +410,7 @@ class SectionHeader extends StatelessWidget {
   Widget build(BuildContext context) {
     final palette = DashPalette.of(context);
     return Padding(
-      padding: const EdgeInsets.fromLTRB(4, 8, 4, 8),
+      padding: const EdgeInsets.fromLTRB(2, 10, 2, 8),
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.end,
         children: [
@@ -395,15 +418,163 @@ class SectionHeader extends StatelessWidget {
             child: Text(
               title,
               style: TextStyle(
-                color: palette.accent,
-                fontSize: 15,
-                fontWeight: FontWeight.w700,
-                letterSpacing: 0.2,
+                color: palette.muted.withValues(alpha: 0.78),
+                fontSize: 10.5,
+                fontWeight: FontWeight.w800,
+                letterSpacing: 0.82,
               ),
             ),
           ),
           if (subtitle case final text?)
             Text(text, style: Theme.of(context).textTheme.bodySmall),
+        ],
+      ),
+    );
+  }
+}
+
+/// The Rodin-style icon chip: rounded square, accent gradient, soft border.
+class IconTile extends StatelessWidget {
+  const IconTile({
+    super.key,
+    this.icon,
+    this.child,
+    required this.accent,
+    this.size = 46,
+  });
+
+  final IconData? icon;
+  final Widget? child;
+  final Color accent;
+  final double size;
+
+  @override
+  Widget build(BuildContext context) {
+    final palette = DashPalette.of(context);
+    return Container(
+      width: size,
+      height: size,
+      decoration: BoxDecoration(
+        gradient: LinearGradient(
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+          colors: [
+            Color.alphaBlend(accent.withValues(alpha: 0.30), palette.surface),
+            Color.alphaBlend(accent.withValues(alpha: 0.12), palette.surface),
+          ],
+        ),
+        borderRadius: BorderRadius.circular(size * 0.30),
+        border: Border.all(color: accent.withValues(alpha: 0.32), width: 0.85),
+        boxShadow: [
+          BoxShadow(
+            color: Colors.black.withValues(alpha: 0.045),
+            blurRadius: 10,
+            spreadRadius: -6,
+            offset: const Offset(0, 4),
+          ),
+        ],
+      ),
+      alignment: Alignment.center,
+      child:
+          child ??
+          (icon != null
+              ? Icon(icon, color: accent, size: size * 0.49)
+              : const SizedBox.shrink()),
+    );
+  }
+}
+
+/// The top-of-tab hero: accent-tinted gradient card with an icon tile.
+class HeroCard extends StatelessWidget {
+  const HeroCard({
+    super.key,
+    required this.icon,
+    required this.title,
+    required this.subtitle,
+    this.accent,
+    this.trailing,
+    this.child,
+  });
+
+  final IconData icon;
+  final String title;
+  final String subtitle;
+  final Color? accent;
+  final Widget? trailing;
+  final Widget? child;
+
+  @override
+  Widget build(BuildContext context) {
+    final palette = DashPalette.of(context);
+    final dark = palette.brightness == Brightness.dark;
+    final active = accent ?? palette.accent;
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.fromLTRB(15, 15, 15, 14),
+      decoration: BoxDecoration(
+        borderRadius: BorderRadius.circular(24),
+        gradient: LinearGradient(
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+          colors: [
+            Color.alphaBlend(
+              active.withValues(alpha: dark ? 0.20 : 0.12),
+              palette.surface,
+            ),
+            palette.surface,
+            Color.alphaBlend(
+              palette.secondary.withValues(alpha: dark ? 0.05 : 0.03),
+              palette.surface,
+            ),
+          ],
+          stops: const [0, 0.60, 1],
+        ),
+        border: Border.all(color: active.withValues(alpha: 0.23)),
+        boxShadow: [
+          BoxShadow(
+            color: active.withValues(alpha: 0.10),
+            blurRadius: 24,
+            spreadRadius: -7,
+            offset: const Offset(0, 10),
+          ),
+        ],
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            children: [
+              IconTile(icon: icon, accent: active, size: 54),
+              const SizedBox(width: 13),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      title,
+                      style: TextStyle(
+                        color: palette.text,
+                        fontSize: 18.5,
+                        fontWeight: FontWeight.w800,
+                        letterSpacing: -0.25,
+                      ),
+                    ),
+                    const SizedBox(height: 4),
+                    Text(
+                      subtitle,
+                      style: TextStyle(
+                        height: 1.25,
+                        fontSize: 12.3,
+                        color: palette.muted,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              ?trailing,
+            ],
+          ),
+          if (child != null) ...[const SizedBox(height: 14), child!],
         ],
       ),
     );
@@ -419,6 +590,7 @@ class SurfaceCard extends StatelessWidget {
     this.trailing,
     this.leading,
     required this.child,
+    this.accent,
   });
 
   final String title;
@@ -427,62 +599,88 @@ class SurfaceCard extends StatelessWidget {
   final Widget? leading;
   final Widget child;
 
+  /// Icon chip and border tint; defaults to the palette accent.
+  final Color? accent;
+
   @override
   Widget build(BuildContext context) {
     final palette = DashPalette.of(context);
-    return Card(
-      child: Padding(
-        padding: const EdgeInsets.all(16),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Row(
-              children: [
-                if (leading case final Widget icon) ...[
-                  Container(
-                    padding: const EdgeInsets.all(7),
-                    decoration: BoxDecoration(
-                      color: palette.accent.withValues(alpha: 0.18),
-                      shape: BoxShape.circle,
-                    ),
-                    child: IconTheme(
-                      data: IconThemeData(color: palette.accent, size: 19),
-                      child: icon,
-                    ),
-                  ),
-                  const SizedBox(width: 12),
-                ],
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        title,
-                        style: Theme.of(context).textTheme.titleMedium,
-                      ),
-                      if (subtitle case final text?) ...[
-                        const SizedBox(height: 2),
-                        Text(
-                          text,
-                          style: Theme.of(context).textTheme.bodySmall,
-                        ),
-                      ],
-                    ],
-                  ),
+    final dark = palette.brightness == Brightness.dark;
+    final active = accent ?? palette.accent;
+    return Container(
+      width: double.infinity,
+      decoration: BoxDecoration(
+        borderRadius: BorderRadius.circular(22),
+        boxShadow: dark
+            ? const <BoxShadow>[]
+            : const [
+                BoxShadow(
+                  color: Color(0x140C2943),
+                  blurRadius: 18,
+                  offset: Offset(0, 7),
                 ),
-                ...[?trailing],
+              ],
+      ),
+      child: Material(
+        color: palette.surface,
+        borderRadius: BorderRadius.circular(22),
+        clipBehavior: Clip.antiAlias,
+        child: Ink(
+          decoration: BoxDecoration(
+            gradient: dark
+                ? null
+                : const LinearGradient(
+                    begin: Alignment.topLeft,
+                    end: Alignment.bottomRight,
+                    colors: [Color(0xFFFFFFFF), Color(0xFFF7FAFE)],
+                  ),
+            borderRadius: BorderRadius.circular(22),
+            border: Border.all(color: palette.line.withValues(alpha: 0.85)),
+          ),
+          child: Padding(
+            padding: const EdgeInsets.all(15),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Row(
+                  children: [
+                    if (leading case final Widget icon) ...[
+                      IconTile(accent: active, size: 40, child: icon),
+                      const SizedBox(width: 12),
+                    ],
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            title,
+                            style: Theme.of(context).textTheme.titleMedium,
+                          ),
+                          if (subtitle case final text?) ...[
+                            const SizedBox(height: 3),
+                            Text(
+                              text,
+                              style: Theme.of(context).textTheme.bodySmall,
+                            ),
+                          ],
+                        ],
+                      ),
+                    ),
+                    ...[?trailing],
+                  ],
+                ),
+                const SizedBox(height: 14),
+                child,
               ],
             ),
-            const SizedBox(height: 14),
-            child,
-          ],
+          ),
         ),
       ),
     );
   }
 }
 
-/// A tappable card with a round icon chip, the RvKernel ItemCard look.
+/// A tappable card with a rounded icon tile.
 class ItemCard extends StatelessWidget {
   const ItemCard({
     super.key,
@@ -500,39 +698,52 @@ class ItemCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final palette = DashPalette.of(context);
-    final body = Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+    Widget body = Container(
+      width: double.infinity,
+      padding: const EdgeInsets.fromLTRB(14, 12, 13, 12),
+      decoration: BoxDecoration(
+        color: palette.surface,
+        borderRadius: BorderRadius.circular(22),
+        border: Border.all(color: palette.line.withValues(alpha: 0.85)),
+      ),
       child: Row(
         children: [
-          Container(
-            width: 40,
-            height: 40,
-            alignment: Alignment.center,
-            decoration: BoxDecoration(
-              color: palette.accent.withValues(alpha: 0.18),
-              shape: BoxShape.circle,
-            ),
-            child: Icon(icon, color: palette.accent, size: 21),
-          ),
-          const SizedBox(width: 14),
+          IconTile(icon: icon, accent: palette.accent, size: 46),
+          const SizedBox(width: 12),
           Expanded(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Text(title, style: Theme.of(context).textTheme.titleMedium),
-                const SizedBox(height: 2),
+                const SizedBox(height: 3),
                 Text(subtitle, style: Theme.of(context).textTheme.bodySmall),
               ],
             ),
           ),
-          if (onTap != null) Icon(Icons.chevron_right, color: palette.muted),
+          const SizedBox(width: 8),
+          Container(
+            width: 31,
+            height: 31,
+            decoration: BoxDecoration(
+              color: palette.accent.withValues(alpha: 0.075),
+              borderRadius: BorderRadius.circular(11),
+            ),
+            child: Icon(
+              Icons.arrow_forward_ios_rounded,
+              size: 13,
+              color: palette.accent,
+            ),
+          ),
         ],
       ),
     );
-    if (onTap == null) return Card(child: body);
-    return Card(
-      clipBehavior: Clip.antiAlias,
-      child: InkWell(onTap: onTap, child: body),
+    if (onTap == null) return body;
+    return ClipRRect(
+      borderRadius: BorderRadius.circular(22),
+      child: Material(
+        color: Colors.transparent,
+        child: InkWell(onTap: onTap, child: body),
+      ),
     );
   }
 }
@@ -561,12 +772,23 @@ class MetricTile extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final palette = DashPalette.of(context);
+    final dark = palette.brightness == Brightness.dark;
     return Container(
-      padding: const EdgeInsets.all(12),
+      padding: const EdgeInsets.fromLTRB(12, 11, 12, 11),
       decoration: BoxDecoration(
-        color: palette.surfaceHigh,
-        borderRadius: BorderRadius.circular(14),
-        border: Border.all(color: palette.line.withValues(alpha: 0.6)),
+        gradient: LinearGradient(
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+          colors: [
+            palette.surface,
+            Color.alphaBlend(
+              palette.accent.withValues(alpha: dark ? 0.055 : 0.035),
+              palette.surface,
+            ),
+          ],
+        ),
+        borderRadius: BorderRadius.circular(18),
+        border: Border.all(color: palette.line.withValues(alpha: 0.9)),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -583,7 +805,11 @@ class MetricTile extends StatelessWidget {
                   label,
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
-                  style: Theme.of(context).textTheme.bodySmall,
+                  style: TextStyle(
+                    color: palette.muted,
+                    fontSize: 11.5,
+                    fontWeight: FontWeight.w600,
+                  ),
                 ),
               ),
             ],
@@ -595,8 +821,9 @@ class MetricTile extends StatelessWidget {
             overflow: TextOverflow.ellipsis,
             style: TextStyle(
               color: color ?? palette.text,
-              fontSize: 18,
-              fontWeight: FontWeight.w700,
+              fontSize: 20,
+              fontWeight: FontWeight.w800,
+              letterSpacing: -0.3,
               fontFeatures: const [FontFeature.tabularFigures()],
             ),
           ),
@@ -622,25 +849,25 @@ class StatusPill extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+      padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 5),
       decoration: BoxDecoration(
-        color: color.withValues(alpha: 0.14),
+        color: color.withValues(alpha: 0.12),
         borderRadius: BorderRadius.circular(999),
       ),
       child: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
           if (icon != null) ...[
-            Icon(icon, size: 13, color: color),
+            Icon(icon, size: 12, color: color),
             const SizedBox(width: 4),
           ],
           Text(
             label,
             style: TextStyle(
               color: color,
-              fontSize: 11,
-              fontWeight: FontWeight.w700,
-              letterSpacing: 0.3,
+              fontSize: 10,
+              fontWeight: FontWeight.w800,
+              letterSpacing: 0.5,
             ),
           ),
         ],
@@ -661,8 +888,8 @@ class ErrorBanner extends StatelessWidget {
     return Container(
       padding: const EdgeInsets.all(12),
       decoration: BoxDecoration(
-        color: palette.danger.withValues(alpha: 0.12),
-        borderRadius: BorderRadius.circular(14),
+        color: palette.danger.withValues(alpha: 0.10),
+        borderRadius: BorderRadius.circular(16),
         border: Border.all(color: palette.danger.withValues(alpha: 0.4)),
       ),
       child: Row(

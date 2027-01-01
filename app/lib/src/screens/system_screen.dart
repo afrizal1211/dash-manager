@@ -1,4 +1,4 @@
-/// Display and memory controls.
+/// Display and memory controls, embedded in the Tuning tab.
 library;
 
 import 'package:flutter/material.dart';
@@ -7,12 +7,12 @@ import '../controller.dart';
 import '../ui.dart';
 import 'zram_screen.dart';
 
-class SystemScreen extends StatelessWidget {
-  const SystemScreen({super.key});
+class SystemSection extends StatelessWidget {
+  const SystemSection({super.key});
 
   @override
   Widget build(BuildContext context) {
-    return ScreenList(
+    return DashView(
       builder: (context, controller) {
         final brightness = controller.brightness ?? 128;
         final swappiness = controller.swappiness ?? 100;
@@ -22,113 +22,120 @@ class SystemScreen extends StatelessWidget {
                 .join(' ') ??
             '-';
 
-        return [
-          const SectionHeader(title: 'DISPLAY & MEMORY'),
-          SurfaceCard(
-            title: 'Backlight',
-            subtitle: '1..255 mapped onto the panel raw scale',
-            leading: const Icon(Icons.brightness_6_outlined),
-            trailing: OwnedBadge(
-              owned: controller.owned.contains('brightness'),
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            const SectionHeader(title: 'DISPLAY & MEMORY'),
+            SurfaceCard(
+              title: 'Backlight',
+              subtitle: '1..255 mapped onto the panel raw scale',
+              leading: const Icon(Icons.brightness_6_outlined),
+              trailing: OwnedBadge(
+                owned: controller.owned.contains('brightness'),
+              ),
+              child: _CommitSlider(
+                value: brightness,
+                min: 1,
+                max: 255,
+                label: 'Level $brightness / 255',
+                enabled: !controller.busy,
+                onCommit: controller.setBrightness,
+              ),
             ),
-            child: _CommitSlider(
-              value: brightness,
-              min: 1,
-              max: 255,
-              label: 'Level $brightness / 255',
-              enabled: !controller.busy,
-              onCommit: controller.setBrightness,
+            const SizedBox(height: 12),
+            SurfaceCard(
+              title: 'Kernel swappiness',
+              subtitle: '0..200, does not resize or recompress ZRAM',
+              leading: const Icon(Icons.swap_vert),
+              trailing: OwnedBadge(
+                owned: controller.owned.contains('swappiness'),
+              ),
+              child: _CommitSlider(
+                value: swappiness,
+                min: 0,
+                max: 200,
+                label: 'Swappiness $swappiness',
+                enabled: !controller.busy,
+                onCommit: controller.setSwappiness,
+              ),
             ),
-          ),
-          const SizedBox(height: 12),
-          SurfaceCard(
-            title: 'Kernel swappiness',
-            subtitle: '0..200, does not resize or recompress ZRAM',
-            leading: const Icon(Icons.swap_vert),
-            trailing: OwnedBadge(
-              owned: controller.owned.contains('swappiness'),
+            const SizedBox(height: 12),
+            SurfaceCard(
+              title: 'CPU cores online',
+              subtitle: 'cpu1..cpu7, core 0 is always on',
+              leading: const Icon(Icons.developer_board_outlined),
+              trailing: OwnedBadge(
+                owned: controller.owned.contains('cpuOnline'),
+              ),
+              child: _CoreSwitch(
+                online: controller.coresOnline,
+                enabled: !controller.busy,
+                onChange: controller.setCpuOnline,
+              ),
             ),
-            child: _CommitSlider(
-              value: swappiness,
-              min: 0,
-              max: 200,
-              label: 'Swappiness $swappiness',
-              enabled: !controller.busy,
-              onCommit: controller.setSwappiness,
+            const SizedBox(height: 12),
+            SurfaceCard(
+              title: 'UFS I/O scheduler',
+              subtitle: 'sda, sdb and sdc share one choice',
+              leading: const Icon(Icons.storage_outlined),
+              trailing: OwnedBadge(
+                owned: controller.owned.contains('ufsScheduler'),
+              ),
+              child: Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                children: [
+                  for (final scheduler in controller.ufsChoices)
+                    ChoiceChip(
+                      label: Text(scheduler),
+                      selected: controller.ufsScheduler == scheduler,
+                      onSelected: controller.busy
+                          ? null
+                          : (_) => controller.setUfsScheduler(scheduler),
+                    ),
+                ],
+              ),
             ),
-          ),
-          const SizedBox(height: 12),
-          SurfaceCard(
-            title: 'CPU cores online',
-            subtitle: 'cpu1..cpu7, core 0 is always on',
-            leading: const Icon(Icons.developer_board_outlined),
-            trailing: OwnedBadge(owned: controller.owned.contains('cpuOnline')),
-            child: _CoreSwitch(
-              online: controller.coresOnline,
-              enabled: !controller.busy,
-              onChange: controller.setCpuOnline,
-            ),
-          ),
-          const SizedBox(height: 12),
-          SurfaceCard(
-            title: 'UFS I/O scheduler',
-            subtitle: 'sda, sdb and sdc share one choice',
-            leading: const Icon(Icons.storage_outlined),
-            trailing: OwnedBadge(
-              owned: controller.owned.contains('ufsScheduler'),
-            ),
-            child: Wrap(
-              spacing: 8,
-              runSpacing: 8,
-              children: [
-                for (final scheduler in controller.ufsChoices)
-                  ChoiceChip(
-                    label: Text(scheduler),
-                    selected: controller.ufsScheduler == scheduler,
-                    onSelected: controller.busy
-                        ? null
-                        : (_) => controller.setUfsScheduler(scheduler),
-                  ),
-              ],
-            ),
-          ),
-          const SizedBox(height: 12),
-          SurfaceCard(
-            title: 'ZRAM',
-            subtitle: 'Read-only device facts',
-            leading: const Icon(Icons.memory),
-            trailing: IconButton(
-              tooltip: 'Open ZRAM controls',
-              onPressed: () => Navigator.of(context).push(
-                MaterialPageRoute<void>(
-                  builder: (_) => DashScope(
-                    controller: controller,
-                    child: Scaffold(
-                      appBar: AppBar(title: const Text('ZRAM')),
-                      body: const ZramScreen(),
+            const SizedBox(height: 12),
+            SurfaceCard(
+              title: 'ZRAM',
+              subtitle: 'Read-only device facts',
+              leading: const Icon(Icons.memory),
+              trailing: IconButton(
+                tooltip: 'Open ZRAM controls',
+                onPressed: () => Navigator.of(context).push(
+                  MaterialPageRoute<void>(
+                    builder: (_) => DashScope(
+                      controller: controller,
+                      child: Scaffold(
+                        appBar: AppBar(title: const Text('ZRAM')),
+                        body: const ZramScreen(),
+                      ),
                     ),
                   ),
                 ),
+                icon: const Icon(Icons.tune),
               ),
-              icon: const Icon(Icons.tune),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    'Size: ${(controller.memory['zramSize'] as num?)?.toInt() ?? 0} bytes',
+                  ),
+                  const SizedBox(height: 6),
+                  Text(
+                    'Algorithm: ${controller.memory['zramAlgorithm'] ?? '-'}',
+                  ),
+                  const SizedBox(height: 6),
+                  Text(
+                    'Available: $algorithms',
+                    style: Theme.of(context).textTheme.bodySmall,
+                  ),
+                ],
+              ),
             ),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  'Size: ${(controller.memory['zramSize'] as num?)?.toInt() ?? 0} bytes',
-                ),
-                const SizedBox(height: 6),
-                Text('Algorithm: ${controller.memory['zramAlgorithm'] ?? '-'}'),
-                const SizedBox(height: 6),
-                Text(
-                  'Available: $algorithms',
-                  style: Theme.of(context).textTheme.bodySmall,
-                ),
-              ],
-            ),
-          ),
-        ];
+          ],
+        );
       },
     );
   }

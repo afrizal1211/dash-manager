@@ -131,6 +131,13 @@ pub fn gpu_utilization() -> Result<i64, String> {
     parse_utilization(&raw).ok_or_else(|| format!("{}: not a load pair", dash::GPU_UTILIZATION))
 }
 
+/// Whether FPSGO is currently scheduling frames, from its enable switch.
+///
+/// This is a read of the switch, not a control: the FPSGO card owns writing.
+pub fn enabled() -> Option<i64> {
+    node::read_number(Path::new(dash::FPSGO_ENABLE)).ok()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -8,7 +8,7 @@ import 'package:flutter/services.dart';
 
 import '../controller.dart';
 import '../ui.dart';
-import 'performance_screen.dart';
+import 'tuning_screen.dart';
 import 'touch_screen.dart';
 
 const _appsChannel = MethodChannel('dash_manager/apps');

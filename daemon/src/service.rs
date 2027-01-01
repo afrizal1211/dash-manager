@@ -1341,6 +1341,7 @@ fn get(target: &str) -> Result<Value, String> {
             "supported": Path::new(dash::FPSGO_ENABLE).exists(),
             "enabled": node::read_number(Path::new(dash::FPSGO_ENABLE)).ok(),
         })),
+        "metrics" => Ok(crate::telemetry::snapshot()),
         "fps" => {
             // A meter is a readout, not a control: an unreadable node is
             // reported as missing data so the rest of the report still shows.
@@ -1362,6 +1363,7 @@ fn get(target: &str) -> Result<Value, String> {
                     .map(|(pid, percent)| json!({"pid": pid, "percent": percent}))
                     .collect::<Vec<Value>>(),
                 "gpuLoadPercent": crate::fps::gpu_utilization().ok(),
+                "fpsgoEnabled": crate::fps::enabled(),
             }))
         }
         "thermal" => Ok(json!({

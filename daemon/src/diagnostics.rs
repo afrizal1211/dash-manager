@@ -162,37 +162,110 @@ pub fn clear() {
     }
 }
 
+/// Which hardware block a thermal zone belongs to, from its kernel name.
+///
+/// MediaTek names zones by block: `cpu-little-core0`, `gpu0`, `soc-top0`,
+/// and the NPU shows up as `apu-a0` (or `npu` on other kernels). Anything
+/// else (chargers, PMIC rails, skin sensors) is not one of the four blocks
+/// the overlay can label honestly.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Kind {
+    Cpu,
+    Gpu,
+    Npu,
+    Soc,
+}
+
+/// Classify one thermal zone type name, or `None` for an unlabelled zone.
+pub fn classify_kind(zone_type: &str) -> Option<Kind> {
+    let zone_type = zone_type.trim();
+    if zone_type.starts_with("cpu") || zone_type.contains("tscpu") {
+        Some(Kind::Cpu)
+    } else if zone_type.starts_with("gpu") {
+        Some(Kind::Gpu)
+    } else if zone_type.starts_with("apu")
+        || zone_type.starts_with("npu")
+        || zone_type.contains("npu")
+    {
+        Some(Kind::Npu)
+    } else if zone_type.starts_with("soc") {
+        Some(Kind::Soc)
+    } else {
+        None
+    }
+}
+
+/// The hottest valid reading among `zones` (name, millidegrees) of one kind.
+fn hottest_of_kind(zones: &[(String, i64)], kind: Kind) -> Option<i64> {
+    zones
+        .iter()
+        .filter(|(zone_type, _)| classify_kind(zone_type) == Some(kind))
+        .map(|(_, millis)| *millis)
+        .max()
+        .map(|millis| millis / 1000)
+}
+
+/// One thermal scan: the hottest zone overall plus the hottest of each
+/// labelled block, all in whole degrees. A block with no valid zone is
+/// `None`, never a borrowed number from another block.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct Temps {
+    pub hottest_name: Option<String>,
+    pub hottest_c: Option<i64>,
+    pub cpu_c: Option<i64>,
+    pub gpu_c: Option<i64>,
+    pub npu_c: Option<i64>,
+    pub soc_c: Option<i64>,
+}
+
+/// Scan every readable thermal zone once.
+pub fn temps() -> Temps {
+    let mut valid: Vec<(String, i64)> = Vec::new();
+    if let Ok(dir) = std::fs::read_dir("/sys/class/thermal") {
+        for entry in dir.flatten() {
+            let name = entry.file_name().to_string_lossy().to_string();
+            if !name.starts_with("thermal_zone") {
+                continue;
+            }
+            let base = entry.path();
+            let Ok(zone_type) = node::read(&base.join("type")) else {
+                continue;
+            };
+            let Ok(millis) = node::read_number(&base.join("temp")) else {
+                continue;
+            };
+            // A sensor that reports a placeholder (apu does, at -274000) is not
+            // a temperature and must not win the comparison.
+            if !(-40_000..=150_000).contains(&millis) {
+                continue;
+            }
+            valid.push((zone_type, millis));
+        }
+    }
+    let hottest = valid
+        .iter()
+        .max_by_key(|(_, millis)| *millis)
+        .map(|(zone_type, millis)| (zone_type.clone(), millis / 1000));
+    Temps {
+        hottest_name: hottest.as_ref().map(|(name, _)| name.clone()),
+        hottest_c: hottest.map(|(_, c)| c),
+        cpu_c: hottest_of_kind(&valid, Kind::Cpu),
+        gpu_c: hottest_of_kind(&valid, Kind::Gpu),
+        npu_c: hottest_of_kind(&valid, Kind::Npu),
+        soc_c: hottest_of_kind(&valid, Kind::Soc),
+    }
+}
+
+/// The temperature of every labelled block, hottest first per block.
+pub fn kind_temps() -> (Option<i64>, Option<i64>, Option<i64>, Option<i64>) {
+    let temps = temps();
+    (temps.cpu_c, temps.gpu_c, temps.npu_c, temps.soc_c)
+}
+
 /// The hottest thermal zone, with its name and temperature.
 fn hottest_zone() -> (Option<String>, Option<i64>) {
-    let mut hottest: Option<(String, i64)> = None;
-    let Ok(dir) = std::fs::read_dir("/sys/class/thermal") else {
-        return (None, None);
-    };
-    for entry in dir.flatten() {
-        let name = entry.file_name().to_string_lossy().to_string();
-        if !name.starts_with("thermal_zone") {
-            continue;
-        }
-        let base = entry.path();
-        let Ok(zone_type) = node::read(&base.join("type")) else {
-            continue;
-        };
-        let Ok(millis) = node::read_number(&base.join("temp")) else {
-            continue;
-        };
-        // A sensor that reports a placeholder (apu does, at -274000) is not
-        // a temperature and must not win the comparison.
-        if !(-40_000..=150_000).contains(&millis) {
-            continue;
-        }
-        if hottest.as_ref().is_none_or(|(_, best)| millis > *best) {
-            hottest = Some((zone_type, millis));
-        }
-    }
-    match hottest {
-        Some((name, millis)) => (Some(name), Some(millis / 1000)),
-        None => (None, None),
-    }
+    let temps = temps();
+    (temps.hottest_name, temps.hottest_c)
 }
 
 /// The hottest thermal zone and its temperature in degrees Celsius.
@@ -404,5 +477,44 @@ mod tests {
         ] {
             assert!(report.get(key).is_some(), "missing {key}");
         }
+    }
+
+    #[test]
+    fn dash_zone_names_classify_to_their_block() {
+        assert_eq!(classify_kind("cpu-medium-core6-0"), Some(Kind::Cpu));
+        assert_eq!(classify_kind("cpu-little-core0"), Some(Kind::Cpu));
+        assert_eq!(classify_kind("gpu0"), Some(Kind::Gpu));
+        assert_eq!(classify_kind("soc-top0"), Some(Kind::Soc));
+        assert_eq!(classify_kind("soc-bot3"), Some(Kind::Soc));
+        assert_eq!(classify_kind("apu-a0"), Some(Kind::Npu));
+        assert_eq!(classify_kind("bms"), None);
+        assert_eq!(classify_kind("mtk-master-charger"), None);
+        assert_eq!(classify_kind("vtskin-max"), None);
+    }
+
+    #[test]
+    fn a_block_temperature_is_its_hottest_valid_zone() {
+        let zones: Vec<(String, i64)> = [
+            ("cpu-little-core0", 45_769),
+            ("cpu-medium-core4-0", 50_595),
+            ("gpu0", 42_758),
+            ("gpu1", 42_257),
+            ("apu-a0", -274_000),
+            ("soc-top0", 41_707),
+        ]
+        .iter()
+        .map(|(name, millis)| (name.to_string(), *millis))
+        .collect();
+        assert_eq!(hottest_of_kind(&zones, Kind::Cpu), Some(50));
+        assert_eq!(hottest_of_kind(&zones, Kind::Gpu), Some(42));
+        assert_eq!(hottest_of_kind(&zones, Kind::Soc), Some(41));
+        // The caller filters placeholder readings before this point; a
+        // block whose zones were all filtered has no temperature at all.
+        let without_npu: Vec<(String, i64)> = zones
+            .iter()
+            .filter(|(name, _)| classify_kind(name) != Some(Kind::Npu))
+            .cloned()
+            .collect();
+        assert_eq!(hottest_of_kind(&without_npu, Kind::Npu), None);
     }
 }
