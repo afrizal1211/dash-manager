@@ -94,6 +94,9 @@ before saving a profile or preset.
 CPU hotplug overrides require a complete daemon state report and start from
 the live online cores. Invalid selections must be corrected or disabled; each
 CPU policy keeps at least one core online.
+Charging overrides require independent daemon support for fast-charge limits,
+charge limits, and bypass charging. Invalid saved values must be corrected or
+disabled before saving; valid custom charge limits remain unchanged.
 Search profiles by package name and sort by package or enabled state. Duplicate
 opens a draft for another app; saving a new profile cannot overwrite an existing
 package. Profile actions wrap on narrow screens.

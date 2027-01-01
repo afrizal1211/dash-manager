@@ -405,3 +405,30 @@ M3 remains in progress: other advanced capability-dependent controls and device
 import/export of nonempty entries still need verification. Automatic activation
 and Home restoration were verified for both saved games in the issue 0027
 checkpoint above. Broader device and battery-overhead checks remain part of M7.
+
+### M3 charging capability validation — 2027-01-02
+
+Per-App fast-charge limits, charge limits, and bypass charging now require their
+respective daemon support flags. Missing or false flags disable new overrides;
+existing overrides remain removable. Unsupported saved tiers, percentages, or
+bypass thresholds block both Save Profile and Save as preset before any write.
+Valid custom charge limits, such as 55%, remain visible and retain their exact
+value. The daemon accepts Off or integer charge limits from 50% through 100%.
+
+Nine new widget regressions fail before the fix and pass afterward. All 118
+Flutter tests pass; static analysis and diff checks pass. The ARM64 release
+build succeeds in 21.1 seconds under a 5 GiB memory limit, 4 GiB memory pressure
+threshold, and 200% CPU quota, then installs on the connected MT6991 device.
+
+The device reports support for fast-charge and charge limits, but no bypass
+support. The editor matches those capabilities. Enabling the two supported
+draft overrides selects 90% fast-charge and an 80% charge limit. Bypass stays
+disabled with an explanation. Cancel leaves the profile file SHA-256 unchanged
+at `819fc8938448f5ff5e41f75c99ea1b798dc7450d49291a48585474fa0a47b9e6`;
+the daemon still reports the original charging profile and charge limit. No
+profile save or charging-control write was performed during this device check.
+
+![Per-App charging capabilities on MT6991](verification-2027-01-02/profile-charging-capabilities.jpg)
+
+M3 remains in progress: other advanced capability-dependent controls and device
+import/export of nonempty entries still need verification.

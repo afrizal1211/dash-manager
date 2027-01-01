@@ -1509,6 +1509,160 @@ void main() {
     controller.dispose();
   });
 
+  for (final support in [false, null]) {
+    testWidgets('charging overrides disable unavailable support $support', (
+      tester,
+    ) async {
+      mockDaemon(
+        override: (line) => line == 'GET charging'
+            ? 'OK ${jsonEncode({..._charging(), 'supported': support, 'bypassSupported': support, 'chargeLimitSupported': support})}'
+            : '',
+      );
+      final controller = makeController();
+      await pumpApp(tester, controller);
+      await tester.tap(find.text('Per-App'));
+      await tester.pumpAndSettle();
+      await tester.ensureVisible(find.text('Add'));
+      await tester.tap(find.text('Add'));
+      await tester.pumpAndSettle();
+      for (final title in [
+        'Fast-charge limit',
+        'Charge limit',
+        'Bypass charging',
+      ]) {
+        final tile = find.widgetWithText(SwitchListTile, title);
+        await tester.ensureVisible(tile);
+        await tester.pumpAndSettle();
+        expect(tester.widget<SwitchListTile>(tile).onChanged, isNull);
+        expect(tester.widget<SwitchListTile>(tile).value, isFalse);
+      }
+      await tester.tap(find.text('Cancel'));
+      await tester.pumpAndSettle();
+      controller.dispose();
+    });
+  }
+
+  for (final entry in <String, Map<String, dynamic>>{
+    'Fast-charge limit': {'charging': 90},
+    'Charge limit': {'charge_limit': 80},
+    'Bypass charging': {
+      'bypass': {'enabled': false, 'threshold': 80},
+    },
+  }.entries) {
+    for (final supported in [false, true]) {
+      testWidgets(
+        'charging rejects unsupported saved ${entry.key} support=$supported',
+        (tester) async {
+          final sent = <String>[];
+          final invalid = switch (entry.key) {
+            'Fast-charge limit' => {'charging': 77},
+            'Charge limit' => {'charge_limit': 49},
+            _ => {
+              'bypass': {'enabled': false, 'threshold': 75},
+            },
+          };
+          final supportKey = switch (entry.key) {
+            'Fast-charge limit' => 'supported',
+            'Charge limit' => 'chargeLimitSupported',
+            _ => 'bypassSupported',
+          };
+          mockDaemon(
+            sent: sent,
+            profiles: {
+              'com.game': {
+                'enabled': true,
+                'brightness': 111,
+                ...(supported ? invalid : entry.value),
+              },
+            },
+            override: (line) => line == 'GET charging'
+                ? 'OK ${jsonEncode({..._charging(), supportKey: supported})}'
+                : '',
+          );
+          final controller = makeController();
+          await pumpApp(tester, controller);
+          await tester.tap(find.text('Per-App'));
+          await tester.pumpAndSettle();
+          await tester.ensureVisible(find.text('Edit'));
+          await tester.pumpAndSettle();
+          await tester.tap(find.text('Edit'));
+          await tester.pumpAndSettle();
+          for (final action in ['Save Profile', 'Save as preset']) {
+            await tester.tap(find.text(action));
+            await tester.pumpAndSettle();
+            expect(
+              find.textContaining('Select a supported ${entry.key}'),
+              findsOneWidget,
+            );
+          }
+          expect(sent.where((line) => line.startsWith('SET ')), isEmpty);
+          final tile = find.widgetWithText(SwitchListTile, entry.key);
+          await tester.ensureVisible(tile);
+          await tester.pumpAndSettle();
+          expect(tester.widget<SwitchListTile>(tile).value, isTrue);
+          await tester.tap(tile);
+          await tester.pumpAndSettle();
+          expect(
+            tester.widget<SwitchListTile>(tile).onChanged == null,
+            !supported,
+          );
+          await tester.tap(find.text('Save Profile'));
+          await tester.pumpAndSettle();
+          final write = sent.singleWhere(
+            (line) => line.startsWith('SET app.profile '),
+          );
+          expect(
+            jsonDecode(write.substring('SET app.profile '.length))['profile'],
+            {'enabled': true, 'brightness': 111},
+          );
+          controller.dispose();
+        },
+      );
+    }
+  }
+
+  testWidgets(
+    'charging preserves supported saved values including custom limit',
+    (tester) async {
+      final sent = <String>[];
+      final profile = {
+        'enabled': true,
+        'charging': 65,
+        'charge_limit': 55,
+        'bypass': {'enabled': true, 'threshold': 40},
+      };
+      mockDaemon(sent: sent, profiles: {'com.game': profile});
+      final controller = makeController();
+      await pumpApp(tester, controller);
+      await tester.tap(find.text('Per-App'));
+      await tester.pumpAndSettle();
+      await tester.ensureVisible(find.text('Edit'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Edit'));
+      await tester.pumpAndSettle();
+      await tester.ensureVisible(
+        find.widgetWithText(SwitchListTile, 'Charge limit'),
+      );
+      await tester.pumpAndSettle();
+      expect(
+        tester
+            .widget<ChoiceChip>(find.widgetWithText(ChoiceChip, '55%'))
+            .selected,
+        isTrue,
+      );
+      await tester.tap(find.text('Save Profile'));
+      await tester.pumpAndSettle();
+      final write = sent.singleWhere(
+        (line) => line.startsWith('SET app.profile '),
+      );
+      expect(
+        jsonDecode(write.substring('SET app.profile '.length))['profile'],
+        profile,
+      );
+      controller.dispose();
+    },
+  );
+
   testWidgets('unsupported touch hardware blocks a stored override', (
     tester,
   ) async {

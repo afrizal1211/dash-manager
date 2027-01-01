@@ -15,6 +15,8 @@ import 'tuning_screen.dart';
 import 'touch_screen.dart';
 
 const _appsChannel = MethodChannel('dash_manager/apps');
+const _chargeProfiles = [0, 25, 33, 65, 85, 90];
+const _bypassThresholds = [0, 20, 40, 80, 90];
 
 /// Read installed packages from Android. Failures are presented by the picker.
 Future<List<AppInfo>> installedApps() async {
@@ -882,6 +884,13 @@ class _ProfileEditorState extends State<_ProfileEditor> {
 
   List<int> _refreshRates() => frequencySteps(widget.controller.refreshRates);
 
+  bool get _chargingSupported =>
+      widget.controller.chargingDetail['supported'] == true;
+
+  // The daemon accepts Off or any integer percentage from 50 through 100.
+  bool get _validChargeLimit =>
+      _chargeLimit == 0 || (_chargeLimit >= 50 && _chargeLimit <= 100);
+
   List<int> _cpuOnlineChoices() {
     final states = widget.controller.cpu['coresOnline'];
     // GET cpu maps these seven booleans to Dash's cpu1..cpu7 hotplug nodes.
@@ -905,7 +914,18 @@ class _ProfileEditorState extends State<_ProfileEditor> {
   bool _validateChoices() {
     String? error;
     final memorySteps = frequencySteps(widget.controller.memoryDvfsSteps);
-    if (_useCpuOnline && !_validCpuOnline()) {
+    if (_useCharging &&
+        (!_chargingSupported || !_chargeProfiles.contains(_charging))) {
+      error = 'Select a supported Fast-charge limit or disable its override';
+    } else if (_useChargeLimit &&
+        (!widget.controller.chargeLimitSupported || !_validChargeLimit)) {
+      error = 'Select a supported Charge limit or disable its override';
+    } else if (_useBypass &&
+        (!widget.controller.bypassSupported ||
+            !_bypassThresholds.contains(_bypassThreshold))) {
+      error =
+          'Select a supported Bypass charging threshold or disable its override';
+    } else if (_useCpuOnline && !_validCpuOnline()) {
       error =
           'Select available CPU cores and keep one core per policy online, or disable its override';
     } else if (_useTouch && !_touchRates().contains(_touch)) {
@@ -1397,15 +1417,26 @@ class _ProfileEditorState extends State<_ProfileEditor> {
                       SwitchListTile(
                         contentPadding: EdgeInsets.zero,
                         title: const Text('Fast-charge limit'),
+                        subtitle: !_chargingSupported
+                            ? const Text(
+                                'Fast-charge control unavailable from daemon',
+                              )
+                            : _useCharging &&
+                                  !_chargeProfiles.contains(_charging)
+                            ? Text(
+                                'Saved fast-charge limit unavailable: $_charging%',
+                              )
+                            : null,
                         value: _useCharging,
-                        onChanged: (value) =>
-                            setState(() => _useCharging = value),
+                        onChanged: !_chargingSupported && !_useCharging
+                            ? null
+                            : (value) => setState(() => _useCharging = value),
                       ),
-                      if (_useCharging)
+                      if (_useCharging && _chargingSupported)
                         Wrap(
                           spacing: 8,
                           children: [
-                            for (final profile in [0, 25, 33, 65, 85, 90])
+                            for (final profile in _chargeProfiles)
                               ChoiceChip(
                                 label: Text(
                                   profile == 0 ? 'Default' : '$profile%',
@@ -1419,15 +1450,37 @@ class _ProfileEditorState extends State<_ProfileEditor> {
                       SwitchListTile(
                         contentPadding: EdgeInsets.zero,
                         title: const Text('Charge limit'),
+                        subtitle: !widget.controller.chargeLimitSupported
+                            ? const Text(
+                                'Charge limit control unavailable from daemon',
+                              )
+                            : _useChargeLimit && !_validChargeLimit
+                            ? Text(
+                                'Saved charge limit unavailable: $_chargeLimit%',
+                              )
+                            : null,
                         value: _useChargeLimit,
-                        onChanged: (value) =>
-                            setState(() => _useChargeLimit = value),
+                        onChanged:
+                            !widget.controller.chargeLimitSupported &&
+                                !_useChargeLimit
+                            ? null
+                            : (value) =>
+                                  setState(() => _useChargeLimit = value),
                       ),
-                      if (_useChargeLimit)
+                      if (_useChargeLimit &&
+                          widget.controller.chargeLimitSupported)
                         Wrap(
                           spacing: 8,
                           children: [
-                            for (final percent in [0, 60, 70, 80, 90, 100])
+                            for (final percent in ({
+                              0,
+                              60,
+                              70,
+                              80,
+                              90,
+                              100,
+                              if (_validChargeLimit) _chargeLimit,
+                            }.toList()..sort()))
                               ChoiceChip(
                                 label: Text(percent == 0 ? 'Off' : '$percent%'),
                                 selected: _chargeLimit == percent,
@@ -1439,11 +1492,23 @@ class _ProfileEditorState extends State<_ProfileEditor> {
                       SwitchListTile(
                         contentPadding: EdgeInsets.zero,
                         title: const Text('Bypass charging'),
+                        subtitle: !widget.controller.bypassSupported
+                            ? const Text(
+                                'Bypass charging unavailable from daemon',
+                              )
+                            : _useBypass &&
+                                  !_bypassThresholds.contains(_bypassThreshold)
+                            ? Text(
+                                'Saved bypass threshold unavailable: $_bypassThreshold%',
+                              )
+                            : null,
                         value: _useBypass,
-                        onChanged: (value) =>
-                            setState(() => _useBypass = value),
+                        onChanged:
+                            !widget.controller.bypassSupported && !_useBypass
+                            ? null
+                            : (value) => setState(() => _useBypass = value),
                       ),
-                      if (_useBypass) ...[
+                      if (_useBypass && widget.controller.bypassSupported) ...[
                         SwitchListTile(
                           contentPadding: EdgeInsets.zero,
                           title: const Text('Pause above threshold'),
@@ -1455,7 +1520,7 @@ class _ProfileEditorState extends State<_ProfileEditor> {
                           Wrap(
                             spacing: 8,
                             children: [
-                              for (final threshold in [0, 20, 40, 80, 90])
+                              for (final threshold in _bypassThresholds)
                                 ChoiceChip(
                                   label: Text(
                                     threshold == 0 ? 'Always' : '$threshold%',
