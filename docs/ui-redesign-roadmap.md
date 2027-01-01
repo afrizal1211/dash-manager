@@ -324,12 +324,22 @@ subject to their existing gates.
 
 ### M3 device-published touch and refresh overrides — 2027-01-02
 
-Automatic activation investigation: launching Honor of Kings through its Android
-launcher opened `com.levelinfinite.sgameGlobal` (confirmed by UI hierarchy), but
-the inspected daemon ownership file still showed no entries and a null active
-app. Accessibility was enabled and bound, with no crashed service reported.
-The device was returned to Dash Manager. This is tracked as issue 0027; the
-cause is not established and automatic activation must not be marked verified.
+Automatic activation fix (issue 0027): Xiaomi Game Booster emits window-state
+events under `com.miui.securitycenter` while the game remains focused. Forwarding
+the event package released the game's CPU overrides. Detection now resolves
+the focused application window and reads only its package, without reading text
+or traversing child nodes. Interactive-window access and window-change events
+also detect returning to Home; an Activity-class filter alone missed that case.
+The release APK was installed on the rooted MT6991 device. Honor of Kings and
+Wuthering Waves both activated their saved profiles automatically and kept them
+active through the delayed assistant events. Returning Home cleared the active
+profile and restored the previous ownership table. Saved profiles remained
+unchanged. `tools/verify-per-app-device.py --serial <serial> --package <package>`
+repeats this check without sending a manual activation command. This verifies
+these launch/Home paths, not all multi-window or gaming scenarios.
+The release build passed in 11.2 seconds with a 5 GiB memory limit and 200% CPU
+quota. All six native Android unit tests passed via `:app:testDebugUnitTest`;
+the project does not expose a `:app:testReleaseUnitTest` task.
 
 Device import smoke verification: the installed MT6991 APK accepted the base64
 document `eyJwcm9maWxlcyI6e30sInByZXNldHMiOnt9fQ==` through the Import profiles

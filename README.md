@@ -158,6 +158,9 @@ verification and remaining device checks.
 3. Open Dash Manager and enable its Accessibility service in Android Settings
    so foreground app changes reach the daemon (required for automatic per-app
    profiles).
+   Detection reads the package of the focused application window, without
+   reading text or traversing its contents. Game assistant panels do not
+   replace the foreground game merely because they emit a window event.
    The **Per-App** context shows the current access and service connection.
    Expand **Automatic activation access** for **Accessibility settings** or
    **Check status**. Status also refreshes when returning to the app.
