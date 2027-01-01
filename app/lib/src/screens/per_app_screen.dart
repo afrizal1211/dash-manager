@@ -378,17 +378,18 @@ Future<void> _openEditor(
   DashController controller,
   String? package,
 ) async {
-  final saved = await showDialog<bool>(
-    context: context,
-    builder: (context) => _ProfileEditor(
-      controller: controller,
-      initialPackage: package,
-      initial: package == null
-          ? const AppProfileData()
-          : AppProfileData.fromJson(
-              (controller.profiles[package] as Map<String, dynamic>?) ??
-                  const {},
-            ),
+  final saved = await Navigator.of(context).push<bool>(
+    MaterialPageRoute(
+      builder: (context) => _ProfileEditor(
+        controller: controller,
+        initialPackage: package,
+        initial: package == null
+            ? const AppProfileData()
+            : AppProfileData.fromJson(
+                (controller.profiles[package] as Map<String, dynamic>?) ??
+                    const {},
+              ),
+      ),
     ),
   );
   if (saved == true && context.mounted) {
@@ -702,442 +703,522 @@ class _ProfileEditorState extends State<_ProfileEditor> {
         : widget.controller.ufsChoices;
 
     final palette = DashPalette.of(context);
-    return AlertDialog(
-      backgroundColor: palette.surface,
-      title: Text(
-        widget.initialPackage == null
-            ? 'New per-app profile'
-            : 'Edit ${widget.initialPackage}',
+    return Scaffold(
+      appBar: AppBar(
+        title: Text(
+          widget.initialPackage == null
+              ? 'New per-app profile'
+              : 'Edit ${widget.initialPackage}',
+        ),
       ),
-      content: SizedBox(
-        width: 520,
-        child: SingleChildScrollView(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              TextField(
-                controller: _package,
-                enabled: widget.initialPackage == null,
-                decoration: const InputDecoration(
-                  labelText: 'Package',
-                  hintText: 'com.example.game',
-                ),
-              ),
-              if (widget.initialPackage == null) ...[
-                const SizedBox(height: 8),
-                Align(
-                  alignment: Alignment.centerRight,
-                  child: TextButton.icon(
-                    onPressed: _pickApp,
-                    icon: const Icon(Icons.apps_outlined),
-                    label: const Text('Choose installed app'),
-                  ),
-                ),
-              ],
-              const SizedBox(height: 8),
-              SwitchListTile(
-                contentPadding: EdgeInsets.zero,
-                title: const Text('Enable profile'),
-                value: _enabled,
-                onChanged: (value) => setState(() => _enabled = value),
-              ),
-              Divider(color: palette.line),
-              _ToggleSlider(
-                title: 'GPU profile',
-                enabled: _useGpu,
-                onToggle: (value) => setState(() {
-                  _useGpu = value;
-                  if (value) _useGpuRange = false;
-                }),
-                value: _gpu.toDouble(),
-                min: 0,
-                max: 3,
-                label: 'Profile $_gpu',
-                onChanged: (value) => setState(() => _gpu = value.toInt()),
-              ),
-              FrequencyRangeField(
-                title: 'GPU range',
-                subtitle: '${_gpuSteps().length} kernel steps',
-                enabled: _useGpuRange,
-                stepsHz: _gpuSteps(),
-                minHz: _gpuMinHz,
-                maxHz: _gpuMaxHz,
-                fallbackFloorHz: _gpuSteps().first,
-                fallbackCeilingHz: _gpuSteps().last,
-                onToggle: (value) => setState(() {
-                  _useGpuRange = value;
-                  if (value) _useGpu = false;
-                }),
-                onChanged: (min, max) => setState(() {
-                  _gpuMinHz = min;
-                  _gpuMaxHz = max;
-                }),
-              ),
-              SwitchListTile(
-                contentPadding: EdgeInsets.zero,
-                title: const Text('GPU governor'),
-                value: _useGpuGovernor,
-                onChanged: (value) => setState(() => _useGpuGovernor = value),
-              ),
-              if (_useGpuGovernor)
-                Wrap(
-                  spacing: 8,
-                  children: [
-                    for (final value in gpuGovernors)
-                      ChoiceChip(
-                        label: Text(value),
-                        selected: _gpuGovernor == value,
-                        onSelected: (_) => setState(() => _gpuGovernor = value),
-                      ),
-                  ],
-                ),
-              Divider(color: palette.line),
-              for (final policy in widget.controller.cpuPolicies)
-                ..._cpuClusterControls(policy),
-              SwitchListTile(
-                contentPadding: EdgeInsets.zero,
-                title: const Text('CPU cores online'),
-                value: _useCpuOnline,
-                onChanged: (value) => setState(() => _useCpuOnline = value),
-              ),
-              if (_useCpuOnline)
-                Wrap(
-                  spacing: 8,
-                  runSpacing: 8,
-                  children: [
-                    for (var core = 1; core <= 7; core++)
-                      FilterChip(
-                        label: Text('cpu$core'),
-                        selected: _cpuOnline.contains(core),
-                        onSelected:
-                            !_cpuOnline.contains(core) ||
-                                canTakeCoreOffline(_cpuOnline, core)
-                            ? (selected) => setState(() {
-                                final next = [..._cpuOnline];
-                                if (selected) {
-                                  next.add(core);
-                                } else {
-                                  next.remove(core);
-                                }
-                                next.sort();
-                                _cpuOnline = next;
-                              })
-                            : null,
-                      ),
-                  ],
-                ),
-              SwitchListTile(
-                contentPadding: EdgeInsets.zero,
-                title: const Text('UFS I/O scheduler'),
-                value: _useUfsScheduler,
-                onChanged: (value) => setState(() => _useUfsScheduler = value),
-              ),
-              if (_useUfsScheduler)
-                Wrap(
-                  spacing: 8,
-                  children: [
-                    for (final value in ufsSchedulers)
-                      ChoiceChip(
-                        label: Text(value),
-                        selected: _ufsScheduler == value,
-                        onSelected: (_) =>
-                            setState(() => _ufsScheduler = value),
-                      ),
-                  ],
-                ),
-              Divider(color: palette.line),
-              _ToggleSlider(
-                title: 'Brightness',
-                enabled: _useBrightness,
-                onToggle: (value) => setState(() => _useBrightness = value),
-                value: _brightness.toDouble(),
-                min: 1,
-                max: 255,
-                label: '$_brightness / 255',
-                onChanged: (value) =>
-                    setState(() => _brightness = value.toInt()),
-              ),
-              _ToggleSlider(
-                title: 'Swappiness',
-                enabled: _useSwappiness,
-                onToggle: (value) => setState(() => _useSwappiness = value),
-                value: _swappiness.toDouble(),
-                min: 0,
-                max: 200,
-                label: '$_swappiness',
-                onChanged: (value) =>
-                    setState(() => _swappiness = value.toInt()),
-              ),
-              Divider(color: palette.line),
-              SwitchListTile(
-                contentPadding: EdgeInsets.zero,
-                title: const Text('Fast-charge limit'),
-                value: _useCharging,
-                onChanged: (value) => setState(() => _useCharging = value),
-              ),
-              if (_useCharging)
-                Wrap(
-                  spacing: 8,
-                  children: [
-                    for (final profile in [0, 25, 33, 65, 85, 90])
-                      ChoiceChip(
-                        label: Text(profile == 0 ? 'Default' : '$profile%'),
-                        selected: _charging == profile,
-                        onSelected: (_) => setState(() => _charging = profile),
-                      ),
-                  ],
-                ),
-              SwitchListTile(
-                contentPadding: EdgeInsets.zero,
-                title: const Text('Charge limit'),
-                value: _useChargeLimit,
-                onChanged: (value) => setState(() => _useChargeLimit = value),
-              ),
-              if (_useChargeLimit)
-                Wrap(
-                  spacing: 8,
-                  children: [
-                    for (final percent in [0, 60, 70, 80, 90, 100])
-                      ChoiceChip(
-                        label: Text(percent == 0 ? 'Off' : '$percent%'),
-                        selected: _chargeLimit == percent,
-                        onSelected: (_) =>
-                            setState(() => _chargeLimit = percent),
-                      ),
-                  ],
-                ),
-              SwitchListTile(
-                contentPadding: EdgeInsets.zero,
-                title: const Text('Bypass charging'),
-                value: _useBypass,
-                onChanged: (value) => setState(() => _useBypass = value),
-              ),
-              if (_useBypass) ...[
-                SwitchListTile(
-                  contentPadding: EdgeInsets.zero,
-                  title: const Text('Pause above threshold'),
-                  value: _bypassEnabled,
-                  onChanged: (value) => setState(() => _bypassEnabled = value),
-                ),
-                if (_bypassEnabled)
-                  Wrap(
-                    spacing: 8,
+      body: SafeArea(
+        top: false,
+        child: Center(
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 760),
+            child: SingleChildScrollView(
+              padding: const EdgeInsets.all(16),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  ExpansionTile(
+                    title: const Text('General'),
+                    initiallyExpanded: true,
+                    maintainState: true,
                     children: [
-                      for (final threshold in [0, 20, 40, 80, 90])
-                        ChoiceChip(
-                          label: Text(
-                            threshold == 0 ? 'Always' : '$threshold%',
+                      TextField(
+                        controller: _package,
+                        enabled: widget.initialPackage == null,
+                        decoration: InputDecoration(
+                          labelText: 'Package',
+                          hintText: 'com.example.game',
+                          suffixIcon: widget.initialPackage == null
+                              ? IconButton(
+                                  tooltip: 'Clear selected app',
+                                  onPressed: _package.clear,
+                                  icon: const Icon(Icons.clear),
+                                )
+                              : null,
+                        ),
+                      ),
+                      if (widget.initialPackage == null) ...[
+                        const SizedBox(height: 8),
+                        Align(
+                          alignment: Alignment.centerRight,
+                          child: TextButton.icon(
+                            onPressed: _pickApp,
+                            icon: const Icon(Icons.apps_outlined),
+                            label: const Text('Choose installed app'),
                           ),
-                          selected: _bypassThreshold == threshold,
-                          onSelected: (_) =>
-                              setState(() => _bypassThreshold = threshold),
+                        ),
+                      ],
+                      const SizedBox(height: 8),
+                      SwitchListTile(
+                        contentPadding: EdgeInsets.zero,
+                        title: const Text('Enable profile'),
+                        value: _enabled,
+                        onChanged: (value) => setState(() => _enabled = value),
+                      ),
+                    ],
+                  ),
+                  ExpansionTile(
+                    title: const Text('GPU'),
+                    initiallyExpanded: true,
+                    maintainState: true,
+                    children: [
+                      _ToggleSlider(
+                        title: 'GPU profile',
+                        enabled: _useGpu,
+                        onToggle: (value) => setState(() {
+                          _useGpu = value;
+                          if (value) _useGpuRange = false;
+                        }),
+                        value: _gpu.toDouble(),
+                        min: 0,
+                        max: 3,
+                        label: 'Profile $_gpu',
+                        onChanged: (value) =>
+                            setState(() => _gpu = value.toInt()),
+                      ),
+                      FrequencyRangeField(
+                        title: 'GPU range',
+                        subtitle: '${_gpuSteps().length} kernel steps',
+                        enabled: _useGpuRange,
+                        stepsHz: _gpuSteps(),
+                        minHz: _gpuMinHz,
+                        maxHz: _gpuMaxHz,
+                        fallbackFloorHz: _gpuSteps().first,
+                        fallbackCeilingHz: _gpuSteps().last,
+                        onToggle: (value) => setState(() {
+                          _useGpuRange = value;
+                          if (value) _useGpu = false;
+                        }),
+                        onChanged: (min, max) => setState(() {
+                          _gpuMinHz = min;
+                          _gpuMaxHz = max;
+                        }),
+                      ),
+                      SwitchListTile(
+                        contentPadding: EdgeInsets.zero,
+                        title: const Text('GPU governor'),
+                        value: _useGpuGovernor,
+                        onChanged: (value) =>
+                            setState(() => _useGpuGovernor = value),
+                      ),
+                      if (_useGpuGovernor)
+                        Wrap(
+                          spacing: 8,
+                          children: [
+                            for (final value in gpuGovernors)
+                              ChoiceChip(
+                                label: Text(value),
+                                selected: _gpuGovernor == value,
+                                onSelected: (_) =>
+                                    setState(() => _gpuGovernor = value),
+                              ),
+                          ],
                         ),
                     ],
                   ),
-              ],
-              Divider(color: palette.line),
-              SwitchListTile(
-                contentPadding: EdgeInsets.zero,
-                title: const Text('Touch report rate'),
-                value: _useTouch,
-                onChanged: (value) => setState(() => _useTouch = value),
-              ),
-              if (_useTouch)
-                Wrap(
-                  spacing: 8,
-                  children: [
-                    for (final hz in [120, 240, 1000])
-                      ChoiceChip(
-                        label: Text(touchRateLabel(hz)),
-                        selected: _touch == hz,
-                        onSelected: (_) => setState(() => _touch = hz),
+                  for (final policy in widget.controller.cpuPolicies)
+                    ExpansionTile(
+                      title: Text('CPU policy$policy settings'),
+                      initiallyExpanded: true,
+                      maintainState: true,
+                      children: _cpuClusterControls(policy),
+                    ),
+                  ExpansionTile(
+                    title: const Text('Advanced'),
+                    initiallyExpanded: true,
+                    maintainState: true,
+                    children: [
+                      SwitchListTile(
+                        contentPadding: EdgeInsets.zero,
+                        title: const Text('CPU cores online'),
+                        value: _useCpuOnline,
+                        onChanged: (value) =>
+                            setState(() => _useCpuOnline = value),
                       ),
-                  ],
-                ),
-              SwitchListTile(
-                contentPadding: EdgeInsets.zero,
-                title: const Text('Memory DVFS'),
-                value: _useMemoryDvfs,
-                onChanged: (value) => setState(() => _useMemoryDvfs = value),
-              ),
-              if (_useMemoryDvfs) ...[
-                _ToggleSlider(
-                  title: 'Memory floor (MHz)',
-                  enabled: true,
-                  onToggle: (_) {},
-                  value: _memoryMin.toDouble(),
-                  min: 754,
-                  max: 9594,
-                  label: '$_memoryMin MHz',
-                  onChanged: (value) => setState(
-                    () => _memoryMin = value.toInt().clamp(754, _memoryMax),
+                      if (_useCpuOnline)
+                        Wrap(
+                          spacing: 8,
+                          runSpacing: 8,
+                          children: [
+                            for (var core = 1; core <= 7; core++)
+                              FilterChip(
+                                label: Text('cpu$core'),
+                                selected: _cpuOnline.contains(core),
+                                onSelected:
+                                    !_cpuOnline.contains(core) ||
+                                        canTakeCoreOffline(_cpuOnline, core)
+                                    ? (selected) => setState(() {
+                                        final next = [..._cpuOnline];
+                                        if (selected) {
+                                          next.add(core);
+                                        } else {
+                                          next.remove(core);
+                                        }
+                                        next.sort();
+                                        _cpuOnline = next;
+                                      })
+                                    : null,
+                              ),
+                          ],
+                        ),
+                      SwitchListTile(
+                        contentPadding: EdgeInsets.zero,
+                        title: const Text('UFS I/O scheduler'),
+                        value: _useUfsScheduler,
+                        onChanged: (value) =>
+                            setState(() => _useUfsScheduler = value),
+                      ),
+                      if (_useUfsScheduler)
+                        Wrap(
+                          spacing: 8,
+                          children: [
+                            for (final value in ufsSchedulers)
+                              ChoiceChip(
+                                label: Text(value),
+                                selected: _ufsScheduler == value,
+                                onSelected: (_) =>
+                                    setState(() => _ufsScheduler = value),
+                              ),
+                          ],
+                        ),
+                      Divider(color: palette.line),
+                      _ToggleSlider(
+                        title: 'Brightness',
+                        enabled: _useBrightness,
+                        onToggle: (value) =>
+                            setState(() => _useBrightness = value),
+                        value: _brightness.toDouble(),
+                        min: 1,
+                        max: 255,
+                        label: '$_brightness / 255',
+                        onChanged: (value) =>
+                            setState(() => _brightness = value.toInt()),
+                      ),
+                      _ToggleSlider(
+                        title: 'Swappiness',
+                        enabled: _useSwappiness,
+                        onToggle: (value) =>
+                            setState(() => _useSwappiness = value),
+                        value: _swappiness.toDouble(),
+                        min: 0,
+                        max: 200,
+                        label: '$_swappiness',
+                        onChanged: (value) =>
+                            setState(() => _swappiness = value.toInt()),
+                      ),
+                      Divider(color: palette.line),
+                      SwitchListTile(
+                        contentPadding: EdgeInsets.zero,
+                        title: const Text('Fast-charge limit'),
+                        value: _useCharging,
+                        onChanged: (value) =>
+                            setState(() => _useCharging = value),
+                      ),
+                      if (_useCharging)
+                        Wrap(
+                          spacing: 8,
+                          children: [
+                            for (final profile in [0, 25, 33, 65, 85, 90])
+                              ChoiceChip(
+                                label: Text(
+                                  profile == 0 ? 'Default' : '$profile%',
+                                ),
+                                selected: _charging == profile,
+                                onSelected: (_) =>
+                                    setState(() => _charging = profile),
+                              ),
+                          ],
+                        ),
+                      SwitchListTile(
+                        contentPadding: EdgeInsets.zero,
+                        title: const Text('Charge limit'),
+                        value: _useChargeLimit,
+                        onChanged: (value) =>
+                            setState(() => _useChargeLimit = value),
+                      ),
+                      if (_useChargeLimit)
+                        Wrap(
+                          spacing: 8,
+                          children: [
+                            for (final percent in [0, 60, 70, 80, 90, 100])
+                              ChoiceChip(
+                                label: Text(percent == 0 ? 'Off' : '$percent%'),
+                                selected: _chargeLimit == percent,
+                                onSelected: (_) =>
+                                    setState(() => _chargeLimit = percent),
+                              ),
+                          ],
+                        ),
+                      SwitchListTile(
+                        contentPadding: EdgeInsets.zero,
+                        title: const Text('Bypass charging'),
+                        value: _useBypass,
+                        onChanged: (value) =>
+                            setState(() => _useBypass = value),
+                      ),
+                      if (_useBypass) ...[
+                        SwitchListTile(
+                          contentPadding: EdgeInsets.zero,
+                          title: const Text('Pause above threshold'),
+                          value: _bypassEnabled,
+                          onChanged: (value) =>
+                              setState(() => _bypassEnabled = value),
+                        ),
+                        if (_bypassEnabled)
+                          Wrap(
+                            spacing: 8,
+                            children: [
+                              for (final threshold in [0, 20, 40, 80, 90])
+                                ChoiceChip(
+                                  label: Text(
+                                    threshold == 0 ? 'Always' : '$threshold%',
+                                  ),
+                                  selected: _bypassThreshold == threshold,
+                                  onSelected: (_) => setState(
+                                    () => _bypassThreshold = threshold,
+                                  ),
+                                ),
+                            ],
+                          ),
+                      ],
+                      Divider(color: palette.line),
+                      SwitchListTile(
+                        contentPadding: EdgeInsets.zero,
+                        title: const Text('Touch report rate'),
+                        value: _useTouch,
+                        onChanged: (value) => setState(() => _useTouch = value),
+                      ),
+                      if (_useTouch)
+                        Wrap(
+                          spacing: 8,
+                          children: [
+                            for (final hz in [120, 240, 1000])
+                              ChoiceChip(
+                                label: Text(touchRateLabel(hz)),
+                                selected: _touch == hz,
+                                onSelected: (_) => setState(() => _touch = hz),
+                              ),
+                          ],
+                        ),
+                      SwitchListTile(
+                        contentPadding: EdgeInsets.zero,
+                        title: const Text('Memory DVFS'),
+                        value: _useMemoryDvfs,
+                        onChanged: (value) =>
+                            setState(() => _useMemoryDvfs = value),
+                      ),
+                      if (_useMemoryDvfs) ...[
+                        _ToggleSlider(
+                          title: 'Memory floor (MHz)',
+                          enabled: true,
+                          onToggle: (_) {},
+                          value: _memoryMin.toDouble(),
+                          min: 754,
+                          max: 9594,
+                          label: '$_memoryMin MHz',
+                          onChanged: (value) => setState(
+                            () => _memoryMin = value.toInt().clamp(
+                              754,
+                              _memoryMax,
+                            ),
+                          ),
+                        ),
+                        _ToggleSlider(
+                          title: 'Memory ceiling (MHz)',
+                          enabled: true,
+                          onToggle: (_) {},
+                          value: _memoryMax.toDouble(),
+                          min: 754,
+                          max: 9594,
+                          label: '$_memoryMax MHz',
+                          onChanged: (value) => setState(
+                            () => _memoryMax = value.toInt().clamp(
+                              _memoryMin,
+                              9594,
+                            ),
+                          ),
+                        ),
+                      ],
+                      SwitchListTile(
+                        contentPadding: EdgeInsets.zero,
+                        title: const Text('Refresh rate'),
+                        value: _useRefresh,
+                        onChanged: (value) =>
+                            setState(() => _useRefresh = value),
+                      ),
+                      if (_useRefresh)
+                        Wrap(
+                          spacing: 8,
+                          children: [
+                            for (final hz
+                                in widget.controller.refreshRates.isEmpty
+                                    ? const [60, 90, 120]
+                                    : widget.controller.refreshRates)
+                              ChoiceChip(
+                                label: Text('$hz Hz'),
+                                selected: _refresh == hz,
+                                onSelected: (_) =>
+                                    setState(() => _refresh = hz),
+                              ),
+                          ],
+                        ),
+                      SwitchListTile(
+                        contentPadding: EdgeInsets.zero,
+                        title: const Text('FPSGO'),
+                        value: _useFpsgo,
+                        onChanged: (value) => setState(() => _useFpsgo = value),
+                      ),
+                      if (_useFpsgo)
+                        Wrap(
+                          spacing: 8,
+                          children: [
+                            for (final (enabled, label) in [
+                              (true, 'On'),
+                              (false, 'Off'),
+                            ])
+                              ChoiceChip(
+                                label: Text(label),
+                                selected: _fpsgo == enabled,
+                                onSelected: (_) =>
+                                    setState(() => _fpsgo = enabled),
+                              ),
+                          ],
+                        ),
+                      SwitchListTile(
+                        contentPadding: EdgeInsets.zero,
+                        title: const Text('Display colour'),
+                        value: _useDisplayColor,
+                        onChanged: (value) =>
+                            setState(() => _useDisplayColor = value),
+                      ),
+                      if (_useDisplayColor)
+                        Wrap(
+                          spacing: 8,
+                          children: [
+                            for (final (mode, label) in [
+                              (-1, 'ROM'),
+                              (0, 'Original PRO'),
+                              (1, 'Vivid'),
+                              (2, 'Saturated'),
+                            ])
+                              ChoiceChip(
+                                label: Text(label),
+                                selected: _displayColor == mode,
+                                onSelected: (_) =>
+                                    setState(() => _displayColor = mode),
+                              ),
+                          ],
+                        ),
+                      SwitchListTile(
+                        contentPadding: EdgeInsets.zero,
+                        title: const Text('White balance'),
+                        value: _useDisplayTemp,
+                        onChanged: (value) =>
+                            setState(() => _useDisplayTemp = value),
+                      ),
+                      if (_useDisplayTemp)
+                        Wrap(
+                          spacing: 8,
+                          children: [
+                            for (final (mode, label) in [
+                              (-1, 'ROM'),
+                              (1, 'Cool'),
+                              (2, 'Neutral'),
+                              (3, 'Warm'),
+                            ])
+                              ChoiceChip(
+                                label: Text(label),
+                                selected: _displayTemp == mode,
+                                onSelected: (_) =>
+                                    setState(() => _displayTemp = mode),
+                              ),
+                          ],
+                        ),
+                      for (final (title, used, value, setUsed, setValue) in [
+                        (
+                          'Sunlight readability',
+                          _useSunlight,
+                          _sunlight,
+                          (bool on) => _useSunlight = on,
+                          (bool on) => _sunlight = on,
+                        ),
+                        (
+                          'Silky rendering',
+                          _useSilky,
+                          _silky,
+                          (bool on) => _useSilky = on,
+                          (bool on) => _silky = on,
+                        ),
+                        (
+                          'Video enhancement',
+                          _useVideo,
+                          _video,
+                          (bool on) => _useVideo = on,
+                          (bool on) => _video = on,
+                        ),
+                        (
+                          'Dolby Vision',
+                          _useDolby,
+                          _dolby,
+                          (bool on) => _useDolby = on,
+                          (bool on) => _dolby = on,
+                        ),
+                      ])
+                        SwitchListTile(
+                          contentPadding: EdgeInsets.zero,
+                          title: Text(title),
+                          subtitle: const Text(
+                            'Set on enter, released on leave',
+                          ),
+                          value: used,
+                          onChanged: (on) => setState(() {
+                            setUsed(on);
+                            if (on) setValue(value);
+                          }),
+                        ),
+                    ],
                   ),
-                ),
-                _ToggleSlider(
-                  title: 'Memory ceiling (MHz)',
-                  enabled: true,
-                  onToggle: (_) {},
-                  value: _memoryMax.toDouble(),
-                  min: 754,
-                  max: 9594,
-                  label: '$_memoryMax MHz',
-                  onChanged: (value) => setState(
-                    () => _memoryMax = value.toInt().clamp(_memoryMin, 9594),
-                  ),
-                ),
-              ],
-              SwitchListTile(
-                contentPadding: EdgeInsets.zero,
-                title: const Text('Refresh rate'),
-                value: _useRefresh,
-                onChanged: (value) => setState(() => _useRefresh = value),
-              ),
-              if (_useRefresh)
-                Wrap(
-                  spacing: 8,
-                  children: [
-                    for (final hz
-                        in widget.controller.refreshRates.isEmpty
-                            ? const [60, 90, 120]
-                            : widget.controller.refreshRates)
-                      ChoiceChip(
-                        label: Text('$hz Hz'),
-                        selected: _refresh == hz,
-                        onSelected: (_) => setState(() => _refresh = hz),
-                      ),
+                  if (_validation != null) ...[
+                    const SizedBox(height: 12),
+                    ErrorBanner(message: _validation!),
                   ],
-                ),
-              SwitchListTile(
-                contentPadding: EdgeInsets.zero,
-                title: const Text('FPSGO'),
-                value: _useFpsgo,
-                onChanged: (value) => setState(() => _useFpsgo = value),
+                ],
               ),
-              if (_useFpsgo)
-                Wrap(
-                  spacing: 8,
-                  children: [
-                    for (final (enabled, label) in [
-                      (true, 'On'),
-                      (false, 'Off'),
-                    ])
-                      ChoiceChip(
-                        label: Text(label),
-                        selected: _fpsgo == enabled,
-                        onSelected: (_) => setState(() => _fpsgo = enabled),
-                      ),
-                  ],
+            ),
+          ),
+        ),
+      ),
+      bottomNavigationBar: SafeArea(
+        top: false,
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(16, 8, 16, 12),
+          child: OverflowBar(
+            spacing: 8,
+            overflowSpacing: 8,
+            alignment: MainAxisAlignment.end,
+            children: [
+              if (!widget.controller.busy && widget.controller.connected)
+                TextButton(
+                  onPressed: () => _saveAsPreset(),
+                  child: const Text('Save as preset'),
                 ),
-              SwitchListTile(
-                contentPadding: EdgeInsets.zero,
-                title: const Text('Display colour'),
-                value: _useDisplayColor,
-                onChanged: (value) => setState(() => _useDisplayColor = value),
+              TextButton(
+                onPressed: () => Navigator.pop(context, false),
+                child: const Text('Cancel'),
               ),
-              if (_useDisplayColor)
-                Wrap(
-                  spacing: 8,
-                  children: [
-                    for (final (mode, label) in [
-                      (-1, 'ROM'),
-                      (0, 'Original PRO'),
-                      (1, 'Vivid'),
-                      (2, 'Saturated'),
-                    ])
-                      ChoiceChip(
-                        label: Text(label),
-                        selected: _displayColor == mode,
-                        onSelected: (_) => setState(() => _displayColor = mode),
-                      ),
-                  ],
-                ),
-              SwitchListTile(
-                contentPadding: EdgeInsets.zero,
-                title: const Text('White balance'),
-                value: _useDisplayTemp,
-                onChanged: (value) => setState(() => _useDisplayTemp = value),
+              FilledButton(
+                onPressed: widget.controller.busy ? null : _save,
+                child: const Text('Save & apply'),
               ),
-              if (_useDisplayTemp)
-                Wrap(
-                  spacing: 8,
-                  children: [
-                    for (final (mode, label) in [
-                      (-1, 'ROM'),
-                      (1, 'Cool'),
-                      (2, 'Neutral'),
-                      (3, 'Warm'),
-                    ])
-                      ChoiceChip(
-                        label: Text(label),
-                        selected: _displayTemp == mode,
-                        onSelected: (_) => setState(() => _displayTemp = mode),
-                      ),
-                  ],
-                ),
-              for (final (title, used, value, setUsed, setValue) in [
-                (
-                  'Sunlight readability',
-                  _useSunlight,
-                  _sunlight,
-                  (bool on) => _useSunlight = on,
-                  (bool on) => _sunlight = on,
-                ),
-                (
-                  'Silky rendering',
-                  _useSilky,
-                  _silky,
-                  (bool on) => _useSilky = on,
-                  (bool on) => _silky = on,
-                ),
-                (
-                  'Video enhancement',
-                  _useVideo,
-                  _video,
-                  (bool on) => _useVideo = on,
-                  (bool on) => _video = on,
-                ),
-                (
-                  'Dolby Vision',
-                  _useDolby,
-                  _dolby,
-                  (bool on) => _useDolby = on,
-                  (bool on) => _dolby = on,
-                ),
-              ])
-                SwitchListTile(
-                  contentPadding: EdgeInsets.zero,
-                  title: Text(title),
-                  subtitle: const Text('Set on enter, released on leave'),
-                  value: used,
-                  onChanged: (on) => setState(() {
-                    setUsed(on);
-                    if (on) setValue(value);
-                  }),
-                ),
-              if (_validation != null) ...[
-                const SizedBox(height: 12),
-                ErrorBanner(message: _validation!),
-              ],
             ],
           ),
         ),
       ),
-      actions: [
-        if (!widget.controller.busy && widget.controller.connected)
-          TextButton(
-            onPressed: () => _saveAsPreset(),
-            child: const Text('Save as preset'),
-          ),
-        TextButton(
-          onPressed: () => Navigator.pop(context, false),
-          child: const Text('Cancel'),
-        ),
-        FilledButton(
-          onPressed: widget.controller.busy ? null : _save,
-          child: const Text('Save & apply'),
-        ),
-      ],
     );
   }
 }

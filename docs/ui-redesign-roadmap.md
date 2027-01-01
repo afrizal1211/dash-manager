@@ -148,3 +148,13 @@ Validation: 62 Flutter tests pass; Flutter analysis passes; ARM64 release builds
 ### Per-App preservation regression — 2027-01-02
 
 The existing profile editor now retains display calibration, resolution, ZRAM, and stored CPU policies that are absent from detected hardware. Previously, saving an existing profile silently removed these settings. The regression test reproduces the loss before the fix and verifies the serialized save payload after the fix. All 62 Flutter tests and static analysis pass. The dedicated editor redesign remains pending.
+
+### Dedicated Per-App editor — 2027-01-02
+
+Profile editing now opens a dedicated adaptive page with a 760 logical pixel content limit, expandable General/GPU/detected CPU/Advanced sections, a clear-app action, and persistent SafeArea save/preset/cancel controls. Existing profile and preset persistence remains unchanged. The shared section subtitle wraps on narrow screens.
+
+Validation: all 63 Flutter tests and static analysis pass. A 320 logical pixel regression verifies expansion, clearing selection, visible save actions, and cancellation without profile writes. ARM64 release builds in 21.5 seconds with the existing resource limits and installs on MT6991. Device inspection confirms the portrait editor, collapsed GPU section, and visible landscape actions; rotation was restored to free. No profile was saved during device inspection.
+
+![Dedicated profile editor](verification-2027-01-02/profile-editor.jpg)
+
+Remaining M3 work includes capability-safe choices, richer application identity, profile search/sort/duplicate, and preset previews.

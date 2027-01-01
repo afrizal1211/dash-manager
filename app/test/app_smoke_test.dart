@@ -566,6 +566,37 @@ void main() {
     controller.dispose();
   });
 
+  testWidgets('profile page keeps actions visible and cancel writes nothing', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(320, 720);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    final sent = <String>[];
+    mockDaemon(sent: sent);
+    final controller = makeController();
+    await pumpApp(tester, controller);
+    await tester.tap(find.text('Per-App'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Add'));
+    await tester.pumpAndSettle();
+    expect(find.byType(AlertDialog), findsNothing);
+    expect(find.text('General'), findsOneWidget);
+    await tester.enterText(find.byType(TextField).first, 'com.game');
+    await tester.tap(find.byTooltip('Clear selected app'));
+    await tester.pumpAndSettle();
+    expect(find.text('com.game'), findsNothing);
+    await tester.tap(find.text('General'));
+    await tester.pumpAndSettle();
+    expect(find.text('Package').hitTestable(), findsNothing);
+    expect(find.text('Save & apply').hitTestable(), findsOneWidget);
+    await tester.tap(find.text('Cancel'));
+    await tester.pumpAndSettle();
+    expect(sent.where((line) => line.startsWith('SET app.profile ')), isEmpty);
+    controller.dispose();
+  });
+
   testWidgets('a preset is listed, applied and deleted from the Per-App tab', (
     tester,
   ) async {

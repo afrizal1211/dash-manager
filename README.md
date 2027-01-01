@@ -84,6 +84,8 @@ AMOLED Black is the default. Dark uses graphite surfaces. Existing theme choices
 remain saved. Dynamic color uses the Android system accents where supported and
 falls back to the fixed palette elsewhere. Density and reduced motion also persist.
 
+Per-App editing now uses a dedicated page with expandable sections and persistent save actions. See the [editor verification](docs/ui-redesign-roadmap.md#dedicated-per-app-editor--2027-01-02).
+
 The UI redesign is in progress. See the [implementation milestones](docs/ui-redesign-roadmap.md)
 and [repository audit](docs/ui-redesign-m1-2027-01-02.md) for scope and verification gates.
 

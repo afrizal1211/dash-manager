@@ -539,7 +539,9 @@ class SectionHeader extends StatelessWidget {
             ),
           ),
           if (subtitle case final text?)
-            Text(text, style: Theme.of(context).textTheme.bodySmall),
+            Flexible(
+              child: Text(text, style: Theme.of(context).textTheme.bodySmall),
+            ),
         ],
       ),
     );
