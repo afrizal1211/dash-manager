@@ -324,6 +324,13 @@ subject to their existing gates.
 
 ### M3 device-published touch and refresh overrides — 2027-01-02
 
+Automatic activation investigation: launching Honor of Kings through its Android
+launcher opened `com.levelinfinite.sgameGlobal` (confirmed by UI hierarchy), but
+the inspected daemon ownership file still showed no entries and a null active
+app. Accessibility was enabled and bound, with no crashed service reported.
+The device was returned to Dash Manager. This is tracked as issue 0027; the
+cause is not established and automatic activation must not be marked verified.
+
 Device import smoke verification: the installed MT6991 APK accepted the base64
 document `eyJwcm9maWxlcyI6e30sInByZXNldHMiOnt9fQ==` through the Import profiles
 dialog. This decodes to empty profiles and presets objects. The dialog closed,
