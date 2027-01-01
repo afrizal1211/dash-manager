@@ -44,14 +44,42 @@ class AppInfo {
   final String label;
 }
 
-class PerAppScreen extends StatelessWidget {
+class PerAppScreen extends StatefulWidget {
   const PerAppScreen({super.key});
+
+  @override
+  State<PerAppScreen> createState() => _PerAppScreenState();
+}
+
+class _PerAppScreenState extends State<PerAppScreen> {
+  final _search = TextEditingController();
+  bool _enabledFirst = false;
+
+  @override
+  void dispose() {
+    _search.dispose();
+    super.dispose();
+  }
 
   @override
   Widget build(BuildContext context) {
     return ScreenList(
       builder: (context, controller) {
-        final entries = controller.profiles.entries.toList();
+        final query = _search.text.trim().toLowerCase();
+        final entries =
+            controller.profiles.entries
+                .where((entry) => entry.key.toLowerCase().contains(query))
+                .toList()
+              ..sort((a, b) {
+                if (_enabledFirst) {
+                  final aEnabled =
+                      (a.value as Map<String, dynamic>?)?['enabled'] != false;
+                  final bEnabled =
+                      (b.value as Map<String, dynamic>?)?['enabled'] != false;
+                  if (aEnabled != bEnabled) return aEnabled ? -1 : 1;
+                }
+                return a.key.compareTo(b.key);
+              });
         final palette = DashPalette.of(context);
         return [
           const SectionHeader(title: 'CONTEXT'),
@@ -121,7 +149,11 @@ class PerAppScreen extends StatelessWidget {
             ),
             const SizedBox(height: 12),
           ],
-          SectionHeader(title: 'Profiles (${entries.length})'),
+          SectionHeader(
+            title: query.isEmpty
+                ? 'Profiles (${entries.length})'
+                : 'Profiles (${entries.length}/${controller.profiles.length})',
+          ),
           Row(
             children: [
               Expanded(
@@ -156,16 +188,67 @@ class PerAppScreen extends StatelessWidget {
             ],
           ),
           const SizedBox(height: 12),
-          if (entries.isEmpty)
+          if (controller.profiles.isNotEmpty) ...[
+            Row(
+              children: [
+                Expanded(
+                  child: TextField(
+                    controller: _search,
+                    onChanged: (_) => setState(() {}),
+                    decoration: InputDecoration(
+                      labelText: 'Search profiles',
+                      hintText: 'Package name',
+                      prefixIcon: const Icon(Icons.search),
+                      suffixIcon: _search.text.isEmpty
+                          ? null
+                          : IconButton(
+                              tooltip: 'Clear profile search',
+                              onPressed: () => setState(_search.clear),
+                              icon: const Icon(Icons.clear),
+                            ),
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 8),
+                PopupMenuButton<bool>(
+                  tooltip: 'Sort profiles',
+                  icon: const Icon(Icons.sort),
+                  onSelected: (value) => setState(() => _enabledFirst = value),
+                  itemBuilder: (context) => [
+                    CheckedPopupMenuItem(
+                      value: false,
+                      checked: !_enabledFirst,
+                      child: const Text('Package A–Z'),
+                    ),
+                    CheckedPopupMenuItem(
+                      value: true,
+                      checked: _enabledFirst,
+                      child: const Text('Enabled first'),
+                    ),
+                  ],
+                ),
+              ],
+            ),
+            const SizedBox(height: 12),
+          ],
+          if (controller.profiles.isEmpty)
             const SurfaceCard(
               title: 'No profiles yet',
               subtitle: 'Add one to customise controls for a specific app',
               leading: Icon(Icons.apps_outlined),
               child: SizedBox(height: 4),
             )
+          else if (entries.isEmpty)
+            const SurfaceCard(
+              title: 'No matching profiles',
+              subtitle: 'Try another package name or clear the search',
+              leading: Icon(Icons.search_off),
+              child: SizedBox(height: 4),
+            )
           else
             for (final entry in entries) ...[
               _ProfileTile(
+                key: ValueKey(entry.key),
                 package: entry.key,
                 data: AppProfileData.fromJson(
                   (entry.value as Map<String, dynamic>?) ?? const {},
@@ -179,6 +262,12 @@ class PerAppScreen extends StatelessWidget {
                   ).copyWithEnabled(enabled),
                 ),
                 onEdit: () => _openEditor(context, controller, entry.key),
+                onDuplicate: () => _openEditor(
+                  context,
+                  controller,
+                  null,
+                  duplicateFrom: entry.key,
+                ),
                 onApply: () => controller.foregroundApp(entry.key),
                 onDelete: () => controller.clearProfile(entry.key),
               ),
@@ -302,12 +391,14 @@ class _PresetTile extends StatelessWidget {
 
 class _ProfileTile extends StatelessWidget {
   const _ProfileTile({
+    super.key,
     required this.package,
     required this.data,
     required this.active,
     required this.busy,
     required this.onToggle,
     required this.onEdit,
+    required this.onDuplicate,
     required this.onApply,
     required this.onDelete,
   });
@@ -318,6 +409,7 @@ class _ProfileTile extends StatelessWidget {
   final bool busy;
   final void Function(bool) onToggle;
   final VoidCallback onEdit;
+  final VoidCallback onDuplicate;
   final VoidCallback onApply;
   final VoidCallback onDelete;
 
@@ -342,30 +434,32 @@ class _ProfileTile extends StatelessWidget {
           Switch(value: data.enabled, onChanged: busy ? null : onToggle),
         ],
       ),
-      child: Row(
+      child: Wrap(
+        spacing: 8,
+        runSpacing: 8,
+        crossAxisAlignment: WrapCrossAlignment.center,
         children: [
           if (!active)
-            Expanded(
-              child: FilledButton.tonalIcon(
-                onPressed: busy ? null : onApply,
-                icon: const Icon(Icons.play_arrow_outlined, size: 18),
-                label: const Text('Apply now'),
-              ),
+            FilledButton.tonalIcon(
+              onPressed: busy ? null : onApply,
+              icon: const Icon(Icons.play_arrow_outlined, size: 18),
+              label: const Text('Apply now'),
             )
           else
-            Expanded(
-              child: Text(
-                'Controls are applied to this app',
-                style: TextStyle(color: palette.muted, fontSize: 12),
-              ),
+            Text(
+              'Controls are applied to this app',
+              style: TextStyle(color: palette.muted, fontSize: 12),
             ),
-          const SizedBox(width: 8),
           TextButton.icon(
             onPressed: busy ? null : onEdit,
             icon: const Icon(Icons.edit_outlined, size: 18),
             label: const Text('Edit'),
           ),
-          const SizedBox(width: 4),
+          IconButton.filledTonal(
+            tooltip: 'Duplicate profile',
+            onPressed: busy ? null : onDuplicate,
+            icon: const Icon(Icons.copy_outlined),
+          ),
           IconButton.filledTonal(
             tooltip: 'Remove profile',
             onPressed: busy ? null : onDelete,
@@ -380,17 +474,20 @@ class _ProfileTile extends StatelessWidget {
 Future<void> _openEditor(
   BuildContext context,
   DashController controller,
-  String? package,
-) async {
+  String? package, {
+  String? duplicateFrom,
+}) async {
   final saved = await Navigator.of(context).push<bool>(
     MaterialPageRoute(
       builder: (context) => _ProfileEditor(
         controller: controller,
         initialPackage: package,
-        initial: package == null
+        duplicateFrom: duplicateFrom,
+        initial: package == null && duplicateFrom == null
             ? const AppProfileData()
             : AppProfileData.fromJson(
-                (controller.profiles[package] as Map<String, dynamic>?) ??
+                (controller.profiles[package ?? duplicateFrom]
+                        as Map<String, dynamic>?) ??
                     const {},
               ),
       ),
@@ -406,11 +503,13 @@ class _ProfileEditor extends StatefulWidget {
     required this.controller,
     required this.initialPackage,
     required this.initial,
+    this.duplicateFrom,
   });
 
   final DashController controller;
   final String? initialPackage;
   final AppProfileData initial;
+  final String? duplicateFrom;
 
   @override
   State<_ProfileEditor> createState() => _ProfileEditorState();
@@ -717,6 +816,14 @@ class _ProfileEditorState extends State<_ProfileEditor> {
       setState(() => _validation = 'Enter a package name with no spaces');
       return;
     }
+    if (widget.initialPackage == null &&
+        widget.controller.profiles.containsKey(name)) {
+      setState(
+        () => _validation =
+            'A profile already exists for this app. Choose another app or edit its existing profile.',
+      );
+      return;
+    }
     if (_useGpu && _useGpuRange) {
       setState(
         () => _validation = 'GPU profile and GPU range cannot both be set',
@@ -756,7 +863,9 @@ class _ProfileEditorState extends State<_ProfileEditor> {
     return Scaffold(
       appBar: AppBar(
         title: Text(
-          widget.initialPackage == null
+          widget.duplicateFrom != null
+              ? 'Duplicate profile'
+              : widget.initialPackage == null
               ? 'New per-app profile'
               : 'Edit ${widget.initialPackage}',
         ),
@@ -772,6 +881,13 @@ class _ProfileEditorState extends State<_ProfileEditor> {
                 mainAxisSize: MainAxisSize.min,
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
+                  if (widget.duplicateFrom case final source?)
+                    Padding(
+                      padding: const EdgeInsets.only(bottom: 12),
+                      child: Text(
+                        'Copied from $source. Choose another app before saving.',
+                      ),
+                    ),
                   ExpansionTile(
                     title: const Text('General'),
                     initiallyExpanded: true,

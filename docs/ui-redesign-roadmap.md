@@ -184,3 +184,17 @@ The Per-App context now reads Android Accessibility access and distinguishes dis
 Validation: all 70 Flutter tests and static analysis pass. Regression coverage checks disabled, waiting, and connected states, refresh after resume, and a platform failure when opening settings. Existing profile tests scroll controls into view before tapping. The ARM64 release builds in 39.7 seconds under the existing 5 GiB memory limit and 200% CPU quota and installs successfully on MT6991.
 
 Accessibility is now enabled on the connected device. Device inspection confirms the waiting state during service reconnection, the connected state after checking status, the Android settings shortcut, and the connected state after returning to the app. The enabled-service setting was unchanged during verification. No profile was manually applied or saved. End-to-end automatic game profile activation and full M3/M7 acceptance remain unverified.
+
+### M3 profile management — 2027-01-02
+
+Profiles now support case-insensitive package search, package A–Z ordering, and enabled-first ordering with a package-name tie-breaker. Search and sorting survive tab changes and daemon refreshes. Empty search results are distinguished from an empty profile store. Actions wrap onto another row when width is limited.
+
+Duplicate opens the existing editor with copied settings and an empty target package. The draft identifies its source and supports installed-app selection. Cancel performs no profile write. New and duplicate drafts reject an existing target package before sending a write, so the original profile must be changed through Edit. Existing editor capability validation remains in force.
+
+Validation: all 72 Flutter tests pass and static analysis is clean. New regressions verify sorting, search normalization, empty results, filter persistence, 320 logical pixel layout, duplicate cancellation, target validation, picker selection, and serialized preservation of CPU policies, display calibration, resolution, ZRAM, enabled state, and other configured fields. The final targeted search test passes without hit-test warnings. ARM64 release builds in 22.2 seconds with the existing 5 GiB memory limit and 200% CPU quota and installs on MT6991.
+
+Live device checks confirm search reduces two stored profiles to one, clearing restores both, sorting preserves the filter, and Duplicate opens an empty-target draft whose cancellation preserves the filter. No profile was saved or manually applied during device verification. No matching app crash appeared in the inspected crash-buffer tail.
+
+![Profile search and management on MT6991](verification-2027-01-02/profile-management.jpg)
+
+M3 remains in progress. Rich application identity, capability-based preset previews, frequency fallback handling, and complete import/export round-trip verification remain pending. M4–M7 gates remain unchanged.

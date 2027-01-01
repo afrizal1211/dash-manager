@@ -529,7 +529,11 @@ void main() {
     expect(find.text('com.game'), findsWidgets);
     expect(find.textContaining('Swappiness 60'), findsOneWidget);
 
-    await tester.scrollUntilVisible(find.text('Edit'), 180);
+    await tester.scrollUntilVisible(
+      find.text('Edit'),
+      180,
+      scrollable: find.byType(Scrollable).first,
+    );
     await tester.pumpAndSettle();
     await tester.tap(find.text('Edit'));
     await tester.pumpAndSettle();
@@ -572,6 +576,186 @@ void main() {
     controller.dispose();
   });
 
+  testWidgets('profile search and sort preserve state without kernel writes', (
+    tester,
+  ) async {
+    await tester.binding.setSurfaceSize(const Size(800, 1800));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    final sent = <String>[];
+    mockDaemon(
+      sent: sent,
+      profiles: {
+        'com.z': {'enabled': true},
+        'com.a': {'enabled': false},
+        'com.m': <String, dynamic>{},
+      },
+    );
+    final controller = makeController();
+    await pumpApp(tester, controller);
+    await tester.tap(find.text('Per-App'));
+    await tester.pumpAndSettle();
+    double position(String package) =>
+        tester.getTopLeft(find.byKey(ValueKey(package))).dy;
+    expect(position('com.a'), lessThan(position('com.m')));
+    expect(position('com.m'), lessThan(position('com.z')));
+    await tester.tap(find.byTooltip('Sort profiles'));
+    await tester.pumpAndSettle();
+    await tester.tap(
+      find.widgetWithText(CheckedPopupMenuItem<bool>, 'Enabled first'),
+    );
+    await tester.pumpAndSettle();
+    expect(position('com.m'), lessThan(position('com.z')));
+    expect(position('com.z'), lessThan(position('com.a')));
+    await tester.enterText(
+      find.widgetWithText(TextField, 'Search profiles'),
+      ' COM.Z ',
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('Profiles (1/3)'), findsOneWidget);
+    expect(find.byKey(const ValueKey('com.a')), findsNothing);
+    expect(find.byKey(const ValueKey('com.z')), findsOneWidget);
+    await tester.tap(find.text('Overview'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Per-App'));
+    await tester.pumpAndSettle();
+    expect(find.text('Profiles (1/3)'), findsOneWidget);
+    await controller.refresh();
+    await tester.pumpAndSettle();
+    expect(find.text('Profiles (1/3)'), findsOneWidget);
+    await tester.enterText(
+      find.widgetWithText(TextField, 'Search profiles'),
+      'missing',
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('No matching profiles'), findsOneWidget);
+    expect(find.text('No profiles yet'), findsNothing);
+    await tester.tap(find.byTooltip('Clear profile search'));
+    await tester.pumpAndSettle();
+    expect(find.text('Profiles (3)'), findsOneWidget);
+    expect(position('com.z'), lessThan(position('com.a')));
+    FocusManager.instance.primaryFocus?.unfocus();
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('Sort profiles'));
+    await tester.pumpAndSettle();
+    await tester.tap(
+      find.widgetWithText(CheckedPopupMenuItem<bool>, 'Package A–Z'),
+    );
+    await tester.pumpAndSettle();
+    expect(position('com.a'), lessThan(position('com.m')));
+    expect(
+      sent.where(
+        (line) => line.startsWith('SET ') || line.startsWith('ACTION '),
+      ),
+      isEmpty,
+    );
+    await tester.binding.setSurfaceSize(const Size(320, 1800));
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+    controller.dispose();
+  });
+
+  testWidgets(
+    'duplicate uses app picker and preserves settings without overwriting profiles',
+    (tester) async {
+      const apps = MethodChannel('dash_manager/apps');
+      tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+        apps,
+        (call) async => switch (call.method) {
+          'list' => [
+            {'package': 'com.new', 'label': 'New Game'},
+          ],
+          'detectionStatus' => {'enabled': false, 'connected': false},
+          _ => null,
+        },
+      );
+      addTearDown(
+        () => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+          apps,
+          null,
+        ),
+      );
+      final sent = <String>[];
+      final original = <String, dynamic>{
+        'enabled': false,
+        'gpu': 2,
+        'swappiness': 60,
+        'display_expert': {
+          'gamut': 1,
+          'channels': [255, 240, 230],
+        },
+        'resolution': {'width': 1080, 'height': 2340, 'density': 420},
+        'zram': {'size_mb': 4096, 'algorithm': 'lz4'},
+        'cpu': {
+          '99': {
+            'governor': 'powersave',
+            'range': [300000, 900000],
+          },
+        },
+      };
+      mockDaemon(sent: sent, profiles: {'com.game': original});
+      final controller = makeController();
+      await pumpApp(tester, controller);
+      await tester.tap(find.text('Per-App'));
+      await tester.pumpAndSettle();
+      Future<void> duplicate() async {
+        await tester.scrollUntilVisible(
+          find.byTooltip('Duplicate profile'),
+          180,
+          scrollable: find.byType(Scrollable).first,
+        );
+        await tester.pumpAndSettle();
+        await tester.tap(find.byTooltip('Duplicate profile'));
+        await tester.pumpAndSettle();
+      }
+
+      await duplicate();
+      expect(find.text('Duplicate profile'), findsOneWidget);
+      expect(find.textContaining('Copied from com.game'), findsOneWidget);
+      expect(
+        tester.widget<TextField>(find.byType(TextField).first).controller!.text,
+        isEmpty,
+      );
+      await tester.tap(find.text('Cancel'));
+      await tester.pumpAndSettle();
+      expect(sent.where((line) => line.startsWith('SET ')), isEmpty);
+      await duplicate();
+      await tester.tap(find.text('Save Profile'));
+      await tester.pumpAndSettle();
+      expect(find.text('Enter a package name with no spaces'), findsOneWidget);
+      await tester.enterText(find.byType(TextField).first, 'com.game');
+      await tester.tap(find.text('Save Profile'));
+      await tester.pumpAndSettle();
+      expect(find.textContaining('A profile already exists'), findsOneWidget);
+      expect(sent.where((line) => line.startsWith('SET ')), isEmpty);
+      await tester.ensureVisible(find.text('Choose installed app'));
+      await tester.tap(find.text('Choose installed app'));
+      await tester.pumpAndSettle();
+      await tester.enterText(find.byType(TextField).first, 'New Game');
+      await tester.pumpAndSettle();
+      await tester.tap(find.widgetWithText(ListTile, 'New Game'));
+      await tester.pumpAndSettle();
+      expect(
+        tester.widget<TextField>(find.byType(TextField).first).controller!.text,
+        'com.new',
+      );
+      await tester.tap(find.text('Save Profile'));
+      await tester.pumpAndSettle();
+      final writes = sent.where((line) => line.startsWith('SET app.profile '));
+      expect(writes, hasLength(1));
+      final payload =
+          jsonDecode(writes.single.substring('SET app.profile '.length))
+              as Map<String, dynamic>;
+      expect(payload['package'], 'com.new');
+      expect(payload['profile'], original);
+      expect(controller.profiles['com.game'], original);
+      expect(
+        sent.where((line) => line.startsWith('ACTION app.foreground ')),
+        isEmpty,
+      );
+      controller.dispose();
+    },
+  );
+
   for (final entry in <String, Map<String, dynamic>>{
     'GPU governor': {'gpu_governor': 'retired'},
     'UFS scheduler': {'ufs_scheduler': 'retired'},
@@ -595,7 +779,11 @@ void main() {
       await pumpApp(tester, controller);
       await tester.tap(find.text('Per-App'));
       await tester.pumpAndSettle();
-      await tester.scrollUntilVisible(find.text('Edit'), 180);
+      await tester.scrollUntilVisible(
+        find.text('Edit'),
+        180,
+        scrollable: find.byType(Scrollable).first,
+      );
       await tester.pumpAndSettle();
       await tester.tap(find.text('Edit'));
       await tester.pumpAndSettle();
@@ -665,7 +853,11 @@ void main() {
     await pumpApp(tester, controller);
     await tester.tap(find.text('Per-App'));
     await tester.pumpAndSettle();
-    await tester.scrollUntilVisible(find.text('Add'), 180);
+    await tester.scrollUntilVisible(
+      find.text('Add'),
+      180,
+      scrollable: find.byType(Scrollable).first,
+    );
     await tester.pumpAndSettle();
     await tester.tap(find.text('Add'));
     await tester.pumpAndSettle();
@@ -696,7 +888,11 @@ void main() {
     await pumpApp(tester, controller);
     await tester.tap(find.text('Per-App'));
     await tester.pumpAndSettle();
-    await tester.scrollUntilVisible(find.text('Add'), 180);
+    await tester.scrollUntilVisible(
+      find.text('Add'),
+      180,
+      scrollable: find.byType(Scrollable).first,
+    );
     await tester.pumpAndSettle();
     await tester.tap(find.text('Add'));
     await tester.pumpAndSettle();
@@ -742,13 +938,18 @@ void main() {
     await tester.scrollUntilVisible(
       find.widgetWithText(TextButton, 'Apply'),
       180,
+      scrollable: find.byType(Scrollable).first,
     );
     await tester.pumpAndSettle();
     await tester.tap(find.widgetWithText(TextButton, 'Apply'));
     await tester.pumpAndSettle();
     expect(sent, contains('ACTION preset.apply gaming'));
 
-    await tester.scrollUntilVisible(find.text('Release preset controls'), 180);
+    await tester.scrollUntilVisible(
+      find.text('Release preset controls'),
+      180,
+      scrollable: find.byType(Scrollable).first,
+    );
     await tester.pumpAndSettle();
     await tester.tap(find.text('Release preset controls'));
     await tester.pumpAndSettle();
@@ -770,7 +971,11 @@ void main() {
 
     await tester.tap(find.text('Per-App'));
     await tester.pumpAndSettle();
-    await tester.scrollUntilVisible(find.text('Add'), 180);
+    await tester.scrollUntilVisible(
+      find.text('Add'),
+      180,
+      scrollable: find.byType(Scrollable).first,
+    );
     await tester.pumpAndSettle();
     await tester.tap(find.text('Add'));
     await tester.pumpAndSettle();
@@ -840,7 +1045,11 @@ void main() {
 
     await tester.tap(find.text('Per-App'));
     await tester.pumpAndSettle();
-    await tester.scrollUntilVisible(find.text('Apply now'), 180);
+    await tester.scrollUntilVisible(
+      find.text('Apply now'),
+      180,
+      scrollable: find.byType(Scrollable).first,
+    );
     await tester.pumpAndSettle();
     await tester.tap(find.text('Apply now'));
     await tester.pumpAndSettle();
@@ -858,7 +1067,11 @@ void main() {
 
     await tester.tap(find.text('Per-App'));
     await tester.pumpAndSettle();
-    await tester.scrollUntilVisible(find.text('Add'), 180);
+    await tester.scrollUntilVisible(
+      find.text('Add'),
+      180,
+      scrollable: find.byType(Scrollable).first,
+    );
     await tester.pumpAndSettle();
     await tester.tap(find.text('Add'));
     await tester.pumpAndSettle();
@@ -955,7 +1168,11 @@ void main() {
 
     await tester.tap(find.text('Per-App'));
     await tester.pumpAndSettle();
-    await tester.scrollUntilVisible(find.text('Add'), 180);
+    await tester.scrollUntilVisible(
+      find.text('Add'),
+      180,
+      scrollable: find.byType(Scrollable).first,
+    );
     await tester.pumpAndSettle();
     await tester.tap(find.text('Add'));
     await tester.pumpAndSettle();
@@ -1188,7 +1405,11 @@ void main() {
 
     await tester.tap(find.text('Per-App'));
     await tester.pumpAndSettle();
-    await tester.scrollUntilVisible(find.text('Add'), 180);
+    await tester.scrollUntilVisible(
+      find.text('Add'),
+      180,
+      scrollable: find.byType(Scrollable).first,
+    );
     await tester.pumpAndSettle();
     await tester.tap(find.text('Add'));
     await tester.pumpAndSettle();
@@ -1400,7 +1621,11 @@ void main() {
 
     await tester.tap(find.text('Per-App'));
     await tester.pumpAndSettle();
-    await tester.scrollUntilVisible(find.text('Add'), 180);
+    await tester.scrollUntilVisible(
+      find.text('Add'),
+      180,
+      scrollable: find.byType(Scrollable).first,
+    );
     await tester.pumpAndSettle();
     await tester.tap(find.text('Add'));
     await tester.pumpAndSettle();
@@ -1576,7 +1801,11 @@ void main() {
 
     await tester.tap(find.text('Per-App'));
     await tester.pumpAndSettle();
-    await tester.scrollUntilVisible(find.text('Add'), 180);
+    await tester.scrollUntilVisible(
+      find.text('Add'),
+      180,
+      scrollable: find.byType(Scrollable).first,
+    );
     await tester.pumpAndSettle();
     await tester.tap(find.text('Add'));
     await tester.pumpAndSettle();
@@ -1688,7 +1917,11 @@ void main() {
 
     await tester.tap(find.text('Per-App'));
     await tester.pumpAndSettle();
-    await tester.scrollUntilVisible(find.text('Edit'), 180);
+    await tester.scrollUntilVisible(
+      find.text('Edit'),
+      180,
+      scrollable: find.byType(Scrollable).first,
+    );
     await tester.pumpAndSettle();
     await tester.tap(find.text('Edit'));
     await tester.pumpAndSettle();
