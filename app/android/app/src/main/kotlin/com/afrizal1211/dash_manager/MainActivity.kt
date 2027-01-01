@@ -88,6 +88,14 @@ class MainActivity : FlutterActivity() {
                 }
             }
 
+        MethodChannel(messenger, "dash_manager/appearance")
+            .setMethodCallHandler { call, result ->
+                when (call.method) {
+                    "palette" -> result.success(AppAppearanceChannel.palette(this))
+                    else -> result.notImplemented()
+                }
+            }
+
         MethodChannel(messenger, "dash_manager/overlay")
             .setMethodCallHandler { call, result ->
                 OverlayChannel.handle(this, call, result)

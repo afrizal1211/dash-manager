@@ -1,8 +1,7 @@
 // Shared visual language for Dash Manager.
 //
-// Rodin Essential direction: light by default, soft pastel gradients, big
-// bold titles, uppercase section labels, coloured rounded icon chips and one
-// card language across every screen, in light and AMOLED dark.
+// Shared semantic colors, compact sections, accessible controls, and adaptive
+// layouts for AMOLED, dark, light, and system appearance.
 library;
 
 import 'dart:async';
@@ -13,12 +12,24 @@ import 'package:flutter/services.dart';
 import 'controller.dart';
 
 /// The app theme choice, persisted by the shell as one small preference.
-enum DashThemeChoice { system, light, dark }
+enum DashThemeChoice { system, light, dark, amoled, dynamic }
+
+const dashThemeOptions = <(DashThemeChoice, String, String)>[
+  (DashThemeChoice.amoled, 'AMOLED Black', 'Pure black background'),
+  (DashThemeChoice.dark, 'Dark', 'Graphite surfaces'),
+  (DashThemeChoice.light, 'Light', 'Bright surfaces'),
+  (DashThemeChoice.system, 'System', 'Follow the device setting'),
+  (
+    DashThemeChoice.dynamic,
+    'Dynamic color',
+    'System accent on supported devices',
+  ),
+];
 
 /// Holds the active theme choice and notifies the app when it changes.
 class DashThemeController extends ChangeNotifier {
   DashThemeController({
-    DashThemeChoice initial = DashThemeChoice.light,
+    DashThemeChoice initial = DashThemeChoice.amoled,
     this.onChanged,
   }) : _choice = initial;
 
@@ -29,11 +40,71 @@ class DashThemeController extends ChangeNotifier {
 
   DashThemeChoice get choice => _choice;
 
+  bool compact = false;
+  bool reduceMotion = false;
+  bool _disposed = false;
+  bool _compactEdited = false;
+  bool _motionEdited = false;
+
+  Future<void> setCompact(bool value) async {
+    _compactEdited = true;
+    compact = value;
+    notifyListeners();
+    await _saveOption('ui_compact', value);
+  }
+
+  Future<void> setReduceMotion(bool value) async {
+    _motionEdited = true;
+    reduceMotion = value;
+    notifyListeners();
+    await _saveOption('ui_reduce_motion', value);
+  }
+
+  Future<void> restoreOptions() async {
+    for (final key in ['ui_compact', 'ui_reduce_motion']) {
+      try {
+        final value = await const MethodChannel(
+          'dash_manager/prefs',
+        ).invokeMethod<String>('get', {'key': key});
+        if (_disposed) return;
+        if (key == 'ui_compact' && !_compactEdited && value != null) {
+          compact = value == 'true';
+        }
+        if (key == 'ui_reduce_motion' && !_motionEdited && value != null) {
+          reduceMotion = value == 'true';
+        }
+      } on PlatformException {
+        // Keep the session default when preferences are unavailable.
+      } on MissingPluginException {
+        // Desktop and tests may not provide Android preferences.
+      }
+    }
+    if (!_disposed) notifyListeners();
+  }
+
+  Future<void> _saveOption(String key, bool value) async {
+    try {
+      await const MethodChannel(
+        'dash_manager/prefs',
+      ).invokeMethod<void>('set', {'key': key, 'value': value.toString()});
+    } on PlatformException {
+      // The preference still applies for this session.
+    } on MissingPluginException {
+      // The preference still applies for this session.
+    }
+  }
+
   Future<void> select(DashThemeChoice next) async {
     if (next == _choice) return;
     _choice = next;
     notifyListeners();
     await onChanged?.call(next);
+  }
+
+  @override
+  void dispose() {
+    _disposed = true;
+    super.dispose();
   }
 }
 
@@ -148,7 +219,7 @@ abstract final class DashAccents {
 /// The app palette for one brightness.
 ///
 /// Every screen reads it through [DashPalette.of] so both themes stay in one
-/// place. Light is the default; dark is the AMOLED black theme.
+/// place. AMOLED keeps a pure-black page with readable graphite surfaces.
 @immutable
 class DashPalette {
   const DashPalette({
@@ -167,16 +238,16 @@ class DashPalette {
 
   static const dark = DashPalette(
     brightness: Brightness.dark,
-    background: Color(0xFF000000),
-    surface: Color(0xFF000000),
-    surfaceHigh: Color(0xFF080808),
-    line: Color(0xFF1C1C1C),
-    text: Color(0xFFF4F7FB),
-    muted: Color(0xFFAEB8C5),
-    accent: Color(0xFF59BCFF),
-    warn: Color(0xFFFFB95E),
-    danger: Color(0xFFFF5376),
-    secondary: Color(0xFF4CDEB6),
+    background: Color(0xFF080A0D),
+    surface: Color(0xFF11151B),
+    surfaceHigh: Color(0xFF181F28),
+    line: Color(0xFF262E38),
+    text: Color(0xFFF3F6FA),
+    muted: Color(0xFFA5B0BE),
+    accent: Color(0xFF69B9F5),
+    warn: Color(0xFFF5B85C),
+    danger: Color(0xFFF16C7D),
+    secondary: Color(0xFF8CA9C5),
   );
 
   static const light = DashPalette(
@@ -193,8 +264,27 @@ class DashPalette {
     secondary: Color(0xFF078F79),
   );
 
-  static DashPalette of(BuildContext context) =>
-      Theme.of(context).brightness == Brightness.light ? light : dark;
+  static DashPalette of(BuildContext context) {
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    return DashPalette(
+      brightness: theme.brightness,
+      background: theme.scaffoldBackgroundColor,
+      surface: scheme.surface,
+      surfaceHigh: scheme.surfaceContainerHigh,
+      line: scheme.outline,
+      text: scheme.onSurface,
+      muted: scheme.onSurfaceVariant,
+      accent: scheme.primary,
+      warn: scheme.tertiary,
+      danger: scheme.error,
+      secondary: scheme.secondary,
+    );
+  }
+
+  Color get success => brightness == Brightness.dark
+      ? const Color(0xFF4CCB91)
+      : const Color(0xFF13784B);
 
   final Brightness brightness;
 
@@ -230,18 +320,39 @@ class DashPalette {
 }
 
 /// Light and dark Material 3 themes.
-ThemeData dashTheme({Brightness brightness = Brightness.light}) {
-  final palette = brightness == Brightness.light
+ThemeData dashTheme({
+  Brightness brightness = Brightness.light,
+  bool amoled = false,
+  Color? primary,
+  Color? secondary,
+  bool compact = false,
+}) {
+  final base = brightness == Brightness.light
       ? DashPalette.light
       : DashPalette.dark;
+  final palette = DashPalette(
+    brightness: brightness,
+    background: base.background,
+    surface: base.surface,
+    surfaceHigh: base.surfaceHigh,
+    line: base.line,
+    text: base.text,
+    muted: base.muted,
+    accent: primary ?? base.accent,
+    secondary: secondary ?? base.secondary,
+    warn: base.warn,
+    danger: base.danger,
+  );
   final scheme =
       ColorScheme.fromSeed(
         seedColor: palette.accent,
         brightness: brightness,
       ).copyWith(
-        primary: palette.accent,
-        onPrimary: Colors.white,
-        secondary: palette.secondary,
+        primary: primary ?? palette.accent,
+        onPrimary: brightness == Brightness.dark
+            ? const Color(0xFF082034)
+            : Colors.white,
+        secondary: secondary ?? palette.secondary,
         tertiary: palette.warn,
         error: palette.danger,
         surface: palette.surface,
@@ -257,11 +368,13 @@ ThemeData dashTheme({Brightness brightness = Brightness.light}) {
       );
   return ThemeData(
     useMaterial3: true,
+    visualDensity: compact ? VisualDensity.compact : VisualDensity.standard,
+    materialTapTargetSize: MaterialTapTargetSize.padded,
     brightness: brightness,
     colorScheme: scheme,
-    scaffoldBackgroundColor: palette.background,
+    scaffoldBackgroundColor: amoled ? Colors.black : palette.background,
     appBarTheme: AppBarTheme(
-      backgroundColor: palette.background,
+      backgroundColor: amoled ? Colors.black : palette.background,
       foregroundColor: palette.text,
       surfaceTintColor: Colors.transparent,
       elevation: 0,
@@ -309,7 +422,7 @@ ThemeData dashTheme({Brightness brightness = Brightness.light}) {
       elevation: 0,
       margin: EdgeInsets.zero,
       clipBehavior: Clip.antiAlias,
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(22)),
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
     ),
     chipTheme: ChipThemeData(
       backgroundColor: palette.surfaceHigh,
@@ -352,7 +465,7 @@ ThemeData dashTheme({Brightness brightness = Brightness.light}) {
     dialogTheme: DialogThemeData(
       backgroundColor: palette.surface,
       surfaceTintColor: Colors.transparent,
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(24)),
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
     ),
     dividerTheme: DividerThemeData(color: palette.line, thickness: 0.8),
     listTileTheme: ListTileThemeData(iconColor: palette.accent),
@@ -433,7 +546,7 @@ class SectionHeader extends StatelessWidget {
   }
 }
 
-/// The Rodin-style icon chip: rounded square, accent gradient, soft border.
+/// A restrained icon chip shared across section headers.
 class IconTile extends StatelessWidget {
   const IconTile({
     super.key,
@@ -455,14 +568,7 @@ class IconTile extends StatelessWidget {
       width: size,
       height: size,
       decoration: BoxDecoration(
-        gradient: LinearGradient(
-          begin: Alignment.topLeft,
-          end: Alignment.bottomRight,
-          colors: [
-            Color.alphaBlend(accent.withValues(alpha: 0.30), palette.surface),
-            Color.alphaBlend(accent.withValues(alpha: 0.12), palette.surface),
-          ],
-        ),
+        color: palette.surface,
         borderRadius: BorderRadius.circular(size * 0.30),
         border: Border.all(color: accent.withValues(alpha: 0.32), width: 0.85),
         boxShadow: [
@@ -484,7 +590,7 @@ class IconTile extends StatelessWidget {
   }
 }
 
-/// The top-of-tab hero: accent-tinted gradient card with an icon tile.
+/// A compact page summary with an icon and optional actions.
 class HeroCard extends StatelessWidget {
   const HeroCard({
     super.key,
@@ -506,29 +612,13 @@ class HeroCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final palette = DashPalette.of(context);
-    final dark = palette.brightness == Brightness.dark;
     final active = accent ?? palette.accent;
     return Container(
       width: double.infinity,
       padding: const EdgeInsets.fromLTRB(15, 15, 15, 14),
       decoration: BoxDecoration(
-        borderRadius: BorderRadius.circular(24),
-        gradient: LinearGradient(
-          begin: Alignment.topLeft,
-          end: Alignment.bottomRight,
-          colors: [
-            Color.alphaBlend(
-              active.withValues(alpha: dark ? 0.20 : 0.12),
-              palette.surface,
-            ),
-            palette.surface,
-            Color.alphaBlend(
-              palette.secondary.withValues(alpha: dark ? 0.05 : 0.03),
-              palette.surface,
-            ),
-          ],
-          stops: const [0, 0.60, 1],
-        ),
+        borderRadius: BorderRadius.circular(16),
+        color: palette.surface,
         border: Border.all(color: active.withValues(alpha: 0.23)),
         boxShadow: [
           BoxShadow(
@@ -610,7 +700,7 @@ class SurfaceCard extends StatelessWidget {
     return Container(
       width: double.infinity,
       decoration: BoxDecoration(
-        borderRadius: BorderRadius.circular(22),
+        borderRadius: BorderRadius.circular(16),
         boxShadow: dark
             ? const <BoxShadow>[]
             : const [
@@ -623,18 +713,12 @@ class SurfaceCard extends StatelessWidget {
       ),
       child: Material(
         color: palette.surface,
-        borderRadius: BorderRadius.circular(22),
+        borderRadius: BorderRadius.circular(16),
         clipBehavior: Clip.antiAlias,
         child: Ink(
           decoration: BoxDecoration(
-            gradient: dark
-                ? null
-                : const LinearGradient(
-                    begin: Alignment.topLeft,
-                    end: Alignment.bottomRight,
-                    colors: [Color(0xFFFFFFFF), Color(0xFFF7FAFE)],
-                  ),
-            borderRadius: BorderRadius.circular(22),
+            color: palette.surface,
+            borderRadius: BorderRadius.circular(16),
             border: Border.all(color: palette.line.withValues(alpha: 0.85)),
           ),
           child: Padding(
@@ -703,7 +787,7 @@ class ItemCard extends StatelessWidget {
       padding: const EdgeInsets.fromLTRB(14, 12, 13, 12),
       decoration: BoxDecoration(
         color: palette.surface,
-        borderRadius: BorderRadius.circular(22),
+        borderRadius: BorderRadius.circular(16),
         border: Border.all(color: palette.line.withValues(alpha: 0.85)),
       ),
       child: Row(
@@ -739,7 +823,7 @@ class ItemCard extends StatelessWidget {
     );
     if (onTap == null) return body;
     return ClipRRect(
-      borderRadius: BorderRadius.circular(22),
+      borderRadius: BorderRadius.circular(16),
       child: Material(
         color: Colors.transparent,
         child: InkWell(onTap: onTap, child: body),
@@ -772,25 +856,15 @@ class MetricTile extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final palette = DashPalette.of(context);
-    final dark = palette.brightness == Brightness.dark;
     return Container(
       padding: const EdgeInsets.fromLTRB(12, 11, 12, 11),
       decoration: BoxDecoration(
-        gradient: LinearGradient(
-          begin: Alignment.topLeft,
-          end: Alignment.bottomRight,
-          colors: [
-            palette.surface,
-            Color.alphaBlend(
-              palette.accent.withValues(alpha: dark ? 0.055 : 0.035),
-              palette.surface,
-            ),
-          ],
-        ),
-        borderRadius: BorderRadius.circular(18),
+        color: palette.surface,
+        borderRadius: BorderRadius.circular(16),
         border: Border.all(color: palette.line.withValues(alpha: 0.9)),
       ),
       child: Column(
+        mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.start,
         mainAxisAlignment: MainAxisAlignment.center,
         children: [
@@ -803,7 +877,7 @@ class MetricTile extends StatelessWidget {
               Expanded(
                 child: Text(
                   label,
-                  maxLines: 1,
+                  maxLines: 2,
                   overflow: TextOverflow.ellipsis,
                   style: TextStyle(
                     color: palette.muted,
@@ -817,8 +891,6 @@ class MetricTile extends StatelessWidget {
           const SizedBox(height: 6),
           Text(
             unit == null ? value : '$value $unit',
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
             style: TextStyle(
               color: color ?? palette.text,
               fontSize: 20,
@@ -921,29 +993,35 @@ class OwnedBadge extends StatelessWidget {
   }
 }
 
-/// A metric tile grid that keeps a 2-column layout and never scrolls itself.
+/// A non-scrolling metric grid that adapts to width and text scaling.
 class MetricGrid extends StatelessWidget {
   const MetricGrid({super.key, required this.children});
-
   final List<Widget> children;
 
   @override
-  Widget build(BuildContext context) {
-    const spacing = 10.0;
-    const ratio = 1.6;
-    return LayoutBuilder(
-      builder: (context, constraints) {
-        final width = (constraints.maxWidth - spacing) / 2;
-        final height = width / ratio;
-        return Wrap(
-          spacing: spacing,
-          runSpacing: spacing,
-          children: [
-            for (final child in children)
-              SizedBox(width: width, height: height, child: child),
-          ],
-        );
-      },
-    );
-  }
+  Widget build(BuildContext context) => LayoutBuilder(
+    builder: (context, constraints) {
+      const spacing = 12.0;
+      final scale = MediaQuery.textScalerOf(context).scale(14) / 14;
+      final columns =
+          ((constraints.maxWidth + spacing) / (160 * scale + spacing))
+              .floor()
+              .clamp(1, 4);
+      final width = (constraints.maxWidth - spacing * (columns - 1)) / columns;
+      return Wrap(
+        spacing: spacing,
+        runSpacing: spacing,
+        children: [
+          for (final child in children)
+            SizedBox(
+              width: width,
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(minHeight: 96),
+                child: child,
+              ),
+            ),
+        ],
+      );
+    },
+  );
 }

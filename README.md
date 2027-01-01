@@ -77,10 +77,20 @@ Five tabs organize hardware controls and live readings:
 - **Tuning** — GPU and CPU controls, FPS meter, and power settings.
 - **Monitor** — CPU, GPU, memory, battery, and temperatures with history.
 - **Per-App** — foreground context, saved profiles, and global presets.
-- **Settings** — Light, Dark, or System theme, overlay configuration, and access status.
+- **Settings** — AMOLED Black, Dark, Light, System, or Dynamic color theme, interface density, reduced motion, overlay configuration, and access status.
 
 The redesigned interface uses grouped cards and a floating navigation dock.
-Light is the default; the dark theme uses AMOLED surfaces. Theme choice persists.
+AMOLED Black is the default. Dark uses graphite surfaces. Existing theme choices
+remain saved. Dynamic color uses the Android system accents where supported and
+falls back to the fixed palette elsewhere. Density and reduced motion also persist.
+
+The UI redesign is in progress. See the [implementation milestones](docs/ui-redesign-roadmap.md)
+and [repository audit](docs/ui-redesign-m1-2027-01-02.md) for scope and verification gates.
+
+![UI foundation running on Xiaomi Dash MT6991](docs/verification-2027-01-02/primary-screens.jpg)
+
+These device captures show the current UI foundation. Screen restructuring,
+FPS providers, gaming analytics, and final QA remain in progress.
 
 ## Monitoring and floating overlay
 

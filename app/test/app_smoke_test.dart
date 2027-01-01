@@ -392,6 +392,45 @@ DashController makeController() =>
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
+  testWidgets('navigation adapts without losing the selected tab', (
+    tester,
+  ) async {
+    mockDaemon();
+    final controller = makeController();
+    addTearDown(controller.dispose);
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(400, 900);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    addTearDown(tester.view.resetPhysicalSize);
+    await pumpApp(tester, controller);
+    expect(find.byType(NavigationBar), findsOneWidget);
+    expect(find.byType(NavigationRail), findsNothing);
+    await tester.tap(find.text('Settings').last);
+    await tester.pumpAndSettle();
+    expect(
+      tester.widget<NavigationBar>(find.byType(NavigationBar)).selectedIndex,
+      4,
+    );
+    final bar = tester.getRect(find.byType(NavigationBar));
+    final stack = tester.getRect(find.byType(IndexedStack).first);
+    expect(stack.bottom, lessThanOrEqualTo(bar.top));
+    tester.view.physicalSize = const Size(1000, 900);
+    await tester.pumpAndSettle();
+    expect(find.byType(NavigationBar), findsNothing);
+    expect(
+      tester.widget<NavigationRail>(find.byType(NavigationRail)).selectedIndex,
+      4,
+    );
+    tester.view.physicalSize = const Size(400, 900);
+    await tester.pumpAndSettle();
+    expect(
+      tester.widget<NavigationBar>(find.byType(NavigationBar)).selectedIndex,
+      4,
+    );
+    expect(tester.takeException(), isNull);
+    await tester.pumpWidget(const SizedBox());
+  });
+
   testWidgets('overview shows live daemon state', (tester) async {
     mockDaemon(settings: {'brightness': 200, 'activeApp': 'com.game'});
     final controller = makeController();
@@ -842,6 +881,8 @@ void main() {
         200,
         scrollable: find.byType(Scrollable).first,
       );
+      await tester.ensureVisible(compact);
+      await tester.pumpAndSettle();
       await tester.tap(compact);
       await tester.pumpAndSettle();
       expect(sent, contains('ACTION zram.compact'));
@@ -1502,7 +1543,7 @@ void main() {
 
     expect(
       Theme.of(tester.element(find.text('Dash Manager'))).brightness,
-      Brightness.light,
+      Brightness.dark,
     );
     final saved = await mockPrefs(tester);
     await tester.tap(find.byTooltip('App theme'));

@@ -6,7 +6,6 @@
 library;
 
 import 'dart:async';
-import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -38,6 +37,20 @@ class _DashManagerAppState extends State<DashManagerApp> {
     onChanged: _preference.save,
   );
   StreamSubscription<dynamic>? _foreground;
+  Map<String, Object?>? _systemPalette;
+
+  Future<void> _loadAppearance() async {
+    try {
+      final palette = await const MethodChannel(
+        'dash_manager/appearance',
+      ).invokeMapMethod<String, Object?>('palette');
+      if (mounted) setState(() => _systemPalette = palette);
+    } on PlatformException {
+      // Use the fixed palette when Android cannot provide dynamic colors.
+    } on MissingPluginException {
+      // Dynamic colors are optional on non-Android platforms.
+    }
+  }
 
   static const _labels = <String>[
     'Overview',
@@ -53,18 +66,13 @@ class _DashManagerAppState extends State<DashManagerApp> {
     Icons.apps_rounded,
     Icons.settings_rounded,
   ];
-  static const _sectionColors = <Color>[
-    Color(0xFF2563EB),
-    Color(0xFF10B981),
-    Color(0xFFF43F5E),
-    Color(0xFF8B5CF6),
-    Color(0xFFF59E0B),
-  ];
 
   @override
   void initState() {
     super.initState();
     widget.controller.refresh();
+    _theme.restoreOptions();
+    _loadAppearance();
     _preference.load().then((saved) {
       if (saved != null && mounted) _theme.select(saved);
     });
@@ -86,17 +94,12 @@ class _DashManagerAppState extends State<DashManagerApp> {
   }
 
   Future<void> _pickTheme(BuildContext context) async {
-    const options = <(DashThemeChoice, String)>[
-      (DashThemeChoice.system, 'System'),
-      (DashThemeChoice.light, 'Light'),
-      (DashThemeChoice.dark, 'Dark'),
-    ];
     final choice = await showDialog<DashThemeChoice>(
       context: context,
       builder: (context) => SimpleDialog(
         title: const Text('App theme'),
         children: [
-          for (final (value, label) in options)
+          for (final (value, label, _) in dashThemeOptions)
             ListTile(
               leading: Icon(
                 _theme.choice == value
@@ -120,23 +123,53 @@ class _DashManagerAppState extends State<DashManagerApp> {
         listenable: _theme,
         builder: (context, _) {
           final mode = switch (_theme.choice) {
-            DashThemeChoice.system => ThemeMode.system,
+            DashThemeChoice.system ||
+            DashThemeChoice.dynamic => ThemeMode.system,
             DashThemeChoice.light => ThemeMode.light,
-            DashThemeChoice.dark => ThemeMode.dark,
+            DashThemeChoice.dark || DashThemeChoice.amoled => ThemeMode.dark,
           };
+          Color? dynamicColor(String key) {
+            final value = _systemPalette?[key];
+            return _theme.choice == DashThemeChoice.dynamic && value is int
+                ? Color(value)
+                : null;
+          }
+
           return MaterialApp(
             title: 'Dash Manager',
             debugShowCheckedModeBanner: false,
-            theme: dashTheme(brightness: Brightness.light),
-            darkTheme: dashTheme(brightness: Brightness.dark),
+            theme: dashTheme(
+              brightness: Brightness.light,
+              primary: dynamicColor('lightPrimary'),
+              secondary: dynamicColor('lightSecondary'),
+              compact: _theme.compact,
+            ),
+            darkTheme: dashTheme(
+              brightness: Brightness.dark,
+              amoled: _theme.choice == DashThemeChoice.amoled,
+              primary: dynamicColor('darkPrimary'),
+              secondary: dynamicColor('darkSecondary'),
+              compact: _theme.compact,
+            ),
             themeMode: mode,
+            themeAnimationDuration: _theme.reduceMotion
+                ? Duration.zero
+                : const Duration(milliseconds: 200),
+            builder: (context, child) => MediaQuery(
+              data: MediaQuery.of(context).copyWith(
+                disableAnimations:
+                    _theme.reduceMotion ||
+                    MediaQuery.of(context).disableAnimations,
+              ),
+              child: child!,
+            ),
             home: DashScope(
               controller: widget.controller,
               child: Builder(
                 builder: (context) {
                   final palette = DashPalette.of(context);
                   return Scaffold(
-                    extendBody: true,
+                    extendBody: false,
                     appBar: AppBar(
                       leading: Padding(
                         padding: const EdgeInsets.only(left: 16),
@@ -173,25 +206,55 @@ class _DashManagerAppState extends State<DashManagerApp> {
                         const SizedBox(width: 6),
                       ],
                     ),
-                    body: IndexedStack(
-                      index: _index,
+                    body: Row(
                       children: [
-                        for (final (index, screen) in const <Widget>[
-                          OverviewScreen(),
-                          TuningScreen(),
-                          MonitorScreen(),
-                          PerAppScreen(),
-                          SettingsScreen(),
-                        ].indexed)
-                          // Hidden tabs keep their state but stop
-                          // sampling: only the visible one polls.
-                          TickerMode(enabled: index == _index, child: screen),
+                        if (MediaQuery.sizeOf(context).width >= 840)
+                          SafeArea(
+                            child: NavigationRail(
+                              selectedIndex: _index,
+                              onDestinationSelected: (index) =>
+                                  setState(() => _index = index),
+                              labelType: NavigationRailLabelType.all,
+                              destinations: [
+                                for (var i = 0; i < _labels.length; i++)
+                                  NavigationRailDestination(
+                                    icon: Icon(_icons[i]),
+                                    label: Text(_labels[i]),
+                                  ),
+                              ],
+                            ),
+                          ),
+                        Expanded(
+                          child: SafeArea(
+                            top: false,
+                            child: IndexedStack(
+                              index: _index,
+                              children: [
+                                for (final (index, screen) in const <Widget>[
+                                  OverviewScreen(),
+                                  TuningScreen(),
+                                  MonitorScreen(),
+                                  PerAppScreen(),
+                                  SettingsScreen(),
+                                ].indexed)
+                                  // Hidden tabs keep their state but stop
+                                  // sampling: only the visible one polls.
+                                  TickerMode(
+                                    enabled: index == _index,
+                                    child: screen,
+                                  ),
+                              ],
+                            ),
+                          ),
+                        ),
                       ],
                     ),
-                    bottomNavigationBar: _DashDock(
-                      selected: _index,
-                      onSelect: (index) => setState(() => _index = index),
-                    ),
+                    bottomNavigationBar: MediaQuery.sizeOf(context).width >= 840
+                        ? null
+                        : _DashDock(
+                            selected: _index,
+                            onSelect: (index) => setState(() => _index = index),
+                          ),
                   );
                 },
               ),
@@ -203,160 +266,27 @@ class _DashManagerAppState extends State<DashManagerApp> {
   }
 }
 
-/// A floating glass dock, the Rodin Essential bottom-bar look, with one
-/// accent colour per tab and the active tab scaled up.
+/// Inset-aware Material navigation; the scaffold reserves its content space.
 class _DashDock extends StatelessWidget {
   const _DashDock({required this.selected, required this.onSelect});
-
   final int selected;
   final ValueChanged<int> onSelect;
 
   @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final colors = theme.colorScheme;
-    final dark = theme.brightness == Brightness.dark;
-    return Padding(
-      padding: EdgeInsets.fromLTRB(
-        10 + MediaQuery.viewPaddingOf(context).left,
-        0,
-        10 + MediaQuery.viewPaddingOf(context).right,
-        MediaQuery.viewPaddingOf(context).bottom + 10,
-      ),
-      child: RepaintBoundary(
-        child: Container(
-          decoration: BoxDecoration(
-            borderRadius: BorderRadius.circular(22),
-            boxShadow: [
-              BoxShadow(
-                color: Colors.black.withValues(alpha: dark ? 0.34 : 0.16),
-                blurRadius: 30,
-                spreadRadius: -10,
-                offset: const Offset(0, 11),
-              ),
-              BoxShadow(
-                color: colors.primary.withValues(alpha: dark ? 0.06 : 0.04),
-                blurRadius: 18,
-                spreadRadius: -10,
-                offset: const Offset(0, 3),
-              ),
-            ],
-          ),
-          child: ClipRRect(
-            borderRadius: BorderRadius.circular(22),
-            child: BackdropFilter(
-              filter: ui.ImageFilter.blur(
-                sigmaX: 12,
-                sigmaY: 12,
-                tileMode: TileMode.clamp,
-              ),
-              child: Container(
-                height: 68,
-                padding: const EdgeInsets.all(6),
-                decoration: BoxDecoration(
-                  gradient: LinearGradient(
-                    begin: Alignment.topLeft,
-                    end: Alignment.bottomRight,
-                    colors: [
-                      Colors.white.withValues(alpha: dark ? 0.13 : 0.80),
-                      colors.surface.withValues(alpha: dark ? 0.66 : 0.64),
-                      colors.surfaceContainerHighest.withValues(
-                        alpha: dark ? 0.50 : 0.42,
-                      ),
-                    ],
-                    stops: const [0, 0.50, 1],
-                  ),
-                  borderRadius: BorderRadius.circular(22),
-                  border: Border.all(
-                    color: dark
-                        ? Colors.white.withValues(alpha: 0.19)
-                        : Colors.white.withValues(alpha: 0.88),
-                    width: 0.9,
-                  ),
-                ),
-                child: Row(
-                  children: [
-                    for (
-                      var index = 0;
-                      index < _DashManagerAppState._labels.length;
-                      index++
-                    )
-                      Expanded(
-                        child: _DockItem(
-                          label: _DashManagerAppState._labels[index],
-                          icon: _DashManagerAppState._icons[index],
-                          color: _DashManagerAppState._sectionColors[index],
-                          selected: index == selected,
-                          onTap: () => onSelect(index),
-                        ),
-                      ),
-                  ],
-                ),
-              ),
-            ),
-          ),
+  Widget build(BuildContext context) => NavigationBar(
+    selectedIndex: selected,
+    onDestinationSelected: onSelect,
+    animationDuration: MediaQuery.disableAnimationsOf(context)
+        ? Duration.zero
+        : const Duration(milliseconds: 200),
+    destinations: [
+      for (var i = 0; i < _DashManagerAppState._labels.length; i++)
+        NavigationDestination(
+          icon: Icon(_DashManagerAppState._icons[i]),
+          label: _DashManagerAppState._labels[i],
         ),
-      ),
-    );
-  }
-}
-
-class _DockItem extends StatelessWidget {
-  const _DockItem({
-    required this.label,
-    required this.icon,
-    required this.color,
-    required this.selected,
-    required this.onTap,
-  });
-
-  final String label;
-  final IconData icon;
-  final Color color;
-  final bool selected;
-  final VoidCallback onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    final colors = Theme.of(context).colorScheme;
-    final foreground = Color.lerp(
-      colors.onSurfaceVariant.withValues(alpha: 0.72),
-      color,
-      selected ? 1 : 0,
-    );
-    return GestureDetector(
-      behavior: HitTestBehavior.opaque,
-      onTap: onTap,
-      child: SizedBox(
-        height: 56,
-        child: Center(
-          child: Transform.scale(
-            scale: selected ? 1 : 0.96,
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Icon(icon, size: 21, color: foreground),
-                const SizedBox(height: 2),
-                Text(
-                  label,
-                  maxLines: 1,
-                  softWrap: false,
-                  overflow: TextOverflow.fade,
-                  style: TextStyle(
-                    fontSize: 9.5,
-                    height: 1,
-                    fontWeight: selected ? FontWeight.w800 : FontWeight.w600,
-                    letterSpacing: -0.08,
-                    color: foreground,
-                  ),
-                ),
-              ],
-            ),
-          ),
-        ),
-      ),
-    );
-  }
+    ],
+  );
 }
 
 void main() {

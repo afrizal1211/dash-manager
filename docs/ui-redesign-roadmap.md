@@ -78,6 +78,46 @@ measured overhead, unresolved limitations, and evidence in the final report.
 
 ## Current status
 
-Repository/reference audit and baseline checks are complete. M1 through M7
-implementation remains pending. See ui-redesign-m1-2027-01-02.md for the original
-audit, capability inventory, existing defects, and baseline results.
+Repository/reference audit and baseline checks are complete. M1 now includes
+five persisted theme choices, Android dynamic accents with a fixed-palette
+fallback, density and reduced-motion preferences, shared graphite surfaces,
+adaptive metric cards, and five-destination Material navigation with a rail
+on wide screens. Existing theme values remain compatible.
+
+The local Flutter suite passes 58 tests, including startup preference races,
+AMOLED/Dark separation, dynamic accent resolution, large-text metric layouts,
+and navigation resizing with the selected tab preserved. Initial MT6991 device
+checks cover installation, five tabs, theme selection, and portrait/landscape
+navigation. Full cutout, keyboard, and large-text device checks remain pending;
+these changes do not mark all
+M1 acceptance gates or later milestones complete.
+
+Builds use a 2 GB Gradle heap, two workers, and sequential project execution.
+Local verification additionally uses low scheduling priority and a systemd
+scope capped at 200% CPU and 5 GB memory. These limits reduce resource pressure;
+they do not establish measured device runtime overhead.
+
+See ui-redesign-m1-2027-01-02.md for the original audit, capability inventory,
+existing defects, and baseline results.
+
+## M1 verification on the connected device
+
+The ARM64 release APK built successfully (18.3 MB). Gradle Android unit tests
+passed, Flutter analysis reported no issues, and formatting required no changes.
+The release APK was installed over the existing application without clearing
+its data. The connected Xiaomi Dash reports MT6991, Android API 37, and
+1280×2772 pixels with the user's existing density override of 452.
+
+ADB root was available. Verification opened all five destinations, confirmed
+the existing daemon connection and live telemetry, and exercised AMOLED and
+Dynamic color selection. The previous Dark preference was restored afterward.
+Rotation was temporarily locked for portrait captures, then returned to free.
+No kernel tuning action was applied. No matching app crash appeared in the
+last 100 lines of the crash buffer. This is a smoke check, not proof of all
+permission/lifecycle paths or runtime overhead.
+
+The device check also exposed an existing Monitor load-average presentation
+defect: task counts are shown with the load value and a misleading threads
+unit (issue 0012). Correct presentation belongs to the M2 dashboard work.
+The screenshot montage in verification-2027-01-02/primary-screens.jpg shows
+the current foundation, not completed redesign acceptance.

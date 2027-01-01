@@ -22,25 +22,12 @@ class SettingsScreen extends StatelessWidget {
           const SectionHeader(title: 'APPEARANCE'),
           SurfaceCard(
             title: 'Theme',
-            subtitle: 'AMOLED surfaces come with the dark theme',
+            subtitle: 'Choose your preferred surfaces and colors',
             leading: const Icon(Icons.palette_outlined),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                for (final (choice, label, blurb)
-                    in <(DashThemeChoice, String, String)>[
-                      (
-                        DashThemeChoice.system,
-                        'System',
-                        'Follow the device setting',
-                      ),
-                      (DashThemeChoice.light, 'Light', 'Bright surfaces'),
-                      (
-                        DashThemeChoice.dark,
-                        'Dark',
-                        'Near-black graphite, the AMOLED look',
-                      ),
-                    ])
+                for (final (choice, label, blurb) in dashThemeOptions)
                   RadioListTile<DashThemeChoice>(
                     contentPadding: EdgeInsets.zero,
                     value: choice,
@@ -53,6 +40,38 @@ class SettingsScreen extends StatelessWidget {
                       if (value != null) theme.select(value);
                     },
                   ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 12),
+          SurfaceCard(
+            title: 'Interface',
+            subtitle: 'Density and animation preferences',
+            leading: const Icon(Icons.tune),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Text(
+                  'UI density',
+                  style: Theme.of(context).textTheme.labelLarge,
+                ),
+                const SizedBox(height: 8),
+                SegmentedButton<bool>(
+                  segments: const [
+                    ButtonSegment(value: false, label: Text('Comfortable')),
+                    ButtonSegment(value: true, label: Text('Compact')),
+                  ],
+                  selected: {theme.compact},
+                  onSelectionChanged: (selection) =>
+                      theme.setCompact(selection.first),
+                ),
+                SwitchListTile(
+                  contentPadding: EdgeInsets.zero,
+                  title: const Text('Reduce motion'),
+                  subtitle: const Text('Limit interface transitions'),
+                  value: theme.reduceMotion,
+                  onChanged: theme.setReduceMotion,
+                ),
               ],
             ),
           ),
