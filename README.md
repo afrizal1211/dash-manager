@@ -86,7 +86,7 @@ falls back to the fixed palette elsewhere. Density and reduced motion also persi
 
 Per-App editing now uses a dedicated page with expandable sections and persistent save actions. See the [editor verification](docs/ui-redesign-roadmap.md#dedicated-per-app-editor--2027-01-02).
 Governor and UFS scheduler overrides use kernel-published choices. Unsupported saved values must be corrected or disabled before saving a profile or preset.
-CPU/GPU ranges also require published frequency steps. Missing tables disable
+CPU/GPU and Memory DVFS ranges also require published frequency steps. Missing tables disable
 range controls; unsupported saved ranges must be corrected or disabled.
 Search profiles by package name and sort by package or enabled state. Duplicate
 opens a draft for another app; saving a new profile cannot overwrite an existing
@@ -95,6 +95,13 @@ Profile cards, foreground context, the editor, and the installed-app picker
 resolve application names and icons. Icons load per visible package; unavailable
 apps retain their package name and a generic icon. The picker shows loading,
 empty, no-match, and access-error states.
+The editor previews Balanced, Performance, and Battery Friendly frequency
+templates before staging changes. They use published CPU/GPU steps, with maximum
+caps of 75%, 100%, and 50% respectively, rounded down to a supported step (or
+the lowest step when necessary). Custom keeps the current draft. These are
+starting points, not measured performance or battery guarantees. Save Profile
+persists the draft. Saved global presets have a separate preview and explicit
+Apply globally action.
 
 The UI redesign is in progress. See the [implementation milestones](docs/ui-redesign-roadmap.md)
 and [repository audit](docs/ui-redesign-m1-2027-01-02.md) for scope and verification gates.

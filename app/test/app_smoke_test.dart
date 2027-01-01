@@ -628,6 +628,7 @@ void main() {
           'enabled': true,
           'gpu': 2,
           'swappiness': 60,
+          'memory_dvfs': [754000000, 6370000000],
           'display_expert': {
             'gamut': 1,
             'channels': [255, 240, 230],
@@ -674,6 +675,10 @@ void main() {
     expect(payload['package'], 'com.game');
     expect((payload['profile'] as Map<String, dynamic>)['gpu'], 2);
     expect((payload['profile'] as Map<String, dynamic>)['swappiness'], 60);
+    expect((payload['profile'] as Map<String, dynamic>)['memory_dvfs'], [
+      754000000,
+      6370000000,
+    ]);
     expect((payload['profile'] as Map<String, dynamic>)['display_expert'], {
       'gamut': 1,
       'channels': [255, 240, 230],
@@ -969,7 +974,210 @@ void main() {
     },
   );
 
+  for (final (name, gpuMax, cpuMax) in [
+    ('Balanced', 988000000, 1800000),
+    ('Performance', 1612000000, 2400000),
+    ('Battery Friendly', 676000000, 1200000),
+  ]) {
+    testWidgets(
+      '$name preset previews and stages published ranges without losing other overrides',
+      (tester) async {
+        await tester.binding.setSurfaceSize(const Size(800, 1800));
+        addTearDown(() => tester.binding.setSurfaceSize(null));
+        final original = <String, dynamic>{
+          'enabled': false,
+          'gpu': 2,
+          'gpu_governor': 'simple_ondemand',
+          'memory_dvfs': [754000000, 6370000000],
+          'swappiness': 60,
+          'display_expert': {
+            'gamut': 1,
+            'channels': [255, 240, 230],
+          },
+          'resolution': {'width': 1080, 'height': 2340, 'density': 420},
+          'zram': {'size_mb': 4096, 'algorithm': 'lz4'},
+          'cpu': {
+            '11': {
+              'governor': 'sugov_ext',
+              'range': [339000, 2400000],
+            },
+            '99': {
+              'governor': 'powersave',
+              'range': [300000, 900000],
+            },
+          },
+        };
+        final sent = <String>[];
+        mockDaemon(
+          sent: sent,
+          profiles: {'com.game': original},
+          override: (line) => line == 'GET cpu'
+              ? 'OK ${jsonEncode({
+                  'clusters': {'11': (_cpu()['clusters'] as Map)['0']},
+                })}'
+              : '',
+        );
+        final controller = makeController();
+        await pumpApp(tester, controller);
+        await tester.tap(find.text('Per-App'));
+        await tester.pumpAndSettle();
+        await tester.ensureVisible(find.text('Edit'));
+        await tester.tap(find.text('Edit'));
+        await tester.pumpAndSettle();
+        Future<void> preview(String label) async {
+          await tester.ensureVisible(
+            find.byTooltip('Preview frequency preset'),
+          );
+          await tester.tap(find.byTooltip('Preview frequency preset'));
+          await tester.pumpAndSettle();
+          await tester.tap(find.text(label));
+          await tester.pumpAndSettle();
+        }
+
+        await preview('Custom');
+        expect(
+          find.textContaining('Custom keeps your current draft'),
+          findsOneWidget,
+        );
+        expect(find.text('Use in draft'), findsNothing);
+        await tester.tap(find.text('Close'));
+        await tester.pumpAndSettle();
+        await preview(name);
+        expect(find.text('$name preview'), findsOneWidget);
+        expect(find.text('CPU policy11'), findsOneWidget);
+        expect(
+          find.textContaining('GPU profile override will be removed.'),
+          findsOneWidget,
+        );
+        expect(
+          sent.where(
+            (line) => line.startsWith('SET ') || line.startsWith('ACTION '),
+          ),
+          isEmpty,
+        );
+        await tester.tap(
+          find.descendant(
+            of: find.byType(AlertDialog),
+            matching: find.text('Cancel'),
+          ),
+        );
+        await tester.pumpAndSettle();
+        final gpuToggle = tester.widget<SwitchListTile>(
+          find.widgetWithText(SwitchListTile, 'GPU profile'),
+        );
+        expect(gpuToggle.value, isTrue);
+        await preview(name);
+        await tester.tap(find.text('Use in draft'));
+        await tester.pumpAndSettle();
+        expect(
+          tester
+              .widget<SwitchListTile>(
+                find.widgetWithText(SwitchListTile, 'GPU profile'),
+              )
+              .value,
+          isFalse,
+        );
+        expect(
+          sent.where(
+            (line) => line.startsWith('SET ') || line.startsWith('ACTION '),
+          ),
+          isEmpty,
+        );
+        await tester.tap(find.text('Save Profile'));
+        await tester.pumpAndSettle();
+        final writes = sent.where(
+          (line) => line.startsWith('SET app.profile '),
+        );
+        expect(writes, hasLength(1));
+        final payload =
+            jsonDecode(writes.single.substring('SET app.profile '.length))
+                as Map;
+        final expected = {...original}..remove('gpu');
+        expected['gpu_range'] = [338000000, gpuMax];
+        expected['cpu'] = {
+          '11': {
+            'governor': 'sugov_ext',
+            'range': [339000, cpuMax],
+          },
+          '99': (original['cpu'] as Map)['99'],
+        };
+        expect(payload['profile'], expected);
+        expect(controller.profiles['com.game'], original);
+        expect(sent.where((line) => line.startsWith('ACTION ')), isEmpty);
+        controller.dispose();
+      },
+    );
+  }
+
+  testWidgets(
+    'preset preview skips missing frequency tables and disables staging when all are absent',
+    (tester) async {
+      await tester.binding.setSurfaceSize(const Size(800, 1800));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+      final sent = <String>[];
+      mockDaemon(
+        sent: sent,
+        override: (line) => switch (line) {
+          'GET cpu' =>
+            'OK ${jsonEncode({
+              'clusters': {
+                '12': {
+                  'frequencies': [0, -1],
+                },
+              },
+            })}',
+          'GET gpu' => 'OK {"ladderHz":[]}',
+          _ => '',
+        },
+      );
+      final controller = makeController();
+      await pumpApp(tester, controller);
+      await tester.tap(find.text('Per-App'));
+      await tester.pumpAndSettle();
+      await tester.ensureVisible(find.text('Add'));
+      await tester.tap(find.text('Add'));
+      await tester.pumpAndSettle();
+      await tester.ensureVisible(find.byTooltip('Preview frequency preset'));
+      await tester.tap(find.byTooltip('Preview frequency preset'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Balanced'));
+      await tester.pumpAndSettle();
+      expect(find.text('CPU policy12'), findsOneWidget);
+      expect(
+        find.textContaining('Skipped: frequency steps unavailable.'),
+        findsNWidgets(2),
+      );
+      expect(
+        tester
+            .widget<FilledButton>(
+              find.widgetWithText(FilledButton, 'Use in draft'),
+            )
+            .onPressed,
+        isNull,
+      );
+      expect(
+        sent.where(
+          (line) => line.startsWith('SET ') || line.startsWith('ACTION '),
+        ),
+        isEmpty,
+      );
+      await tester.tap(
+        find.descendant(
+          of: find.byType(AlertDialog),
+          matching: find.text('Cancel'),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Cancel'));
+      await tester.pumpAndSettle();
+      controller.dispose();
+    },
+  );
+
   for (final entry in <String, Map<String, dynamic>>{
+    'Memory DVFS range': {
+      'memory_dvfs': [754000000, 9990000000],
+    },
     'GPU range': {
       'gpu_range': [338000000, 999000000],
     },
@@ -1030,10 +1238,11 @@ void main() {
         isEmpty,
       );
       expect(tester.takeException(), isNull);
-      final override = find.widgetWithText(
-        SwitchListTile,
-        entry.key == 'UFS scheduler' ? 'UFS I/O scheduler' : entry.key,
-      );
+      final override = find.widgetWithText(SwitchListTile, switch (entry.key) {
+        'UFS scheduler' => 'UFS I/O scheduler',
+        'Memory DVFS range' => 'Memory DVFS',
+        _ => entry.key,
+      });
       await tester.ensureVisible(override);
       await tester.pumpAndSettle();
       await tester.tap(override);
@@ -1056,6 +1265,9 @@ void main() {
   ) async {
     mockDaemon(
       override: (line) {
+        if (line == 'GET memory') {
+          return 'OK ${jsonEncode({..._memory(), 'dvfsSteps': []})}';
+        }
         if (line == 'GET gpu') {
           return 'OK ${jsonEncode({
             ..._gpuDetail(),
@@ -1099,6 +1311,7 @@ void main() {
       'CPU policy7 governor',
       'CPU policy7 range',
       'UFS I/O scheduler',
+      'Memory DVFS',
     ]) {
       final tile = find.widgetWithText(SwitchListTile, title);
       expect(tester.widget<SwitchListTile>(tile).onChanged, isNull);
@@ -1148,13 +1361,14 @@ void main() {
     tester,
   ) async {
     final sent = <String>[];
+    var gpuProfile = 2;
     mockDaemon(
       sent: sent,
       override: (line) => line == 'GET app.profiles'
           ? 'OK ${jsonEncode({
               'profiles': {},
               'presets': {
-                'gaming': {'enabled': true, 'gpu': 2, 'fpsgo': false},
+                'gaming': {'enabled': true, 'gpu': gpuProfile, 'fpsgo': false},
               },
             })}'
           : '',
@@ -1168,12 +1382,48 @@ void main() {
     expect(find.textContaining('FPSGO off'), findsOneWidget);
 
     await tester.scrollUntilVisible(
-      find.widgetWithText(TextButton, 'Apply'),
+      find.widgetWithText(TextButton, 'Preview'),
       180,
       scrollable: find.byType(Scrollable).first,
     );
     await tester.pumpAndSettle();
-    await tester.tap(find.widgetWithText(TextButton, 'Apply'));
+    await tester.tap(find.widgetWithText(TextButton, 'Preview'));
+    await tester.pumpAndSettle();
+    expect(find.text('gaming preset preview'), findsOneWidget);
+    expect(
+      sent.where((line) => line.startsWith('ACTION preset.apply')),
+      isEmpty,
+    );
+    await tester.tap(find.text('Cancel'));
+    await tester.pumpAndSettle();
+    expect(
+      sent.where((line) => line.startsWith('ACTION preset.apply')),
+      isEmpty,
+    );
+    await tester.tap(find.widgetWithText(TextButton, 'Preview'));
+    await tester.pumpAndSettle();
+    gpuProfile = 1;
+    await controller.refresh();
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Apply globally'));
+    await tester.pumpAndSettle();
+    expect(
+      find.text('Preset changed. Preview it again before applying.'),
+      findsOneWidget,
+    );
+    expect(
+      sent.where((line) => line.startsWith('ACTION preset.apply')),
+      isEmpty,
+    );
+    await tester.tap(find.widgetWithText(TextButton, 'Preview'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('All saved settings'));
+    await tester.pumpAndSettle();
+    expect(
+      tester.widget<SelectableText>(find.byType(SelectableText)).data,
+      contains('"fpsgo": false'),
+    );
+    await tester.tap(find.text('Apply globally'));
     await tester.pumpAndSettle();
     expect(sent, contains('ACTION preset.apply gaming'));
 

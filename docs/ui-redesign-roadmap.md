@@ -272,3 +272,52 @@ This supersedes the richer-application-identity item above. M3 remains in
 progress: capability-based preset previews, other capability-dependent controls,
 and actual device import and automatic game activation verification remain
 pending. This check does not establish battery overhead or complete M7.
+
+### M3 frequency preset previews and Memory DVFS preservation — 2027-01-02
+
+The editor now offers Balanced, Performance, Battery Friendly, and Custom
+frequency starting points. Preview lists the current and proposed CPU/GPU
+ranges before the user chooses Use in draft. Performance uses the full published
+range. Balanced caps at the highest published step at or below 75% of maximum;
+Battery Friendly uses 50%. When no step is below the cap, the lowest published
+step is used. Minimums use the lowest published step. These are explicit
+configuration heuristics, not measured performance or battery guarantees.
+
+Missing frequency tables are skipped and their existing overrides retained.
+If every table is missing, staging is disabled. CPU policy identifiers come
+from the daemon. Governors, unknown stored policies, enabled state, and other
+settings remain unchanged. A generated GPU range replaces a GPU profile
+override, and preview identifies that removal. Custom keeps the current draft.
+Use in draft sends no write; saving follows the existing profile storage and
+foreground activation rules. Cancel leaves the stored profile untouched.
+
+Saved global presets now open a separate preview with the control summary and
+expandable complete saved document. Apply globally is an explicit second action.
+A changed preset must be previewed again before applying; the daemon retains
+operation validation and rollback responsibilities.
+
+This work also fixes a pre-existing Memory DVFS editor defect: stored hertz
+were treated as MHz and multiplied by one million during save. A regression
+reproduced the corrupted payload before the fix. Draft values now remain in
+hertz and use the shared frequency-step control. Missing tables disable new
+overrides; unsupported saved ranges must be corrected or disabled before saving.
+
+Verification: 95 Flutter tests pass without warnings, including all three
+templates, arbitrary CPU policy identifiers, cancellation without writes,
+preservation of existing profile fields, missing tables, exact Memory DVFS
+round trips, and changed global-preset previews. Four final targeted preset
+tests, static analysis, formatting, and diff checks pass. The ARM64 release
+build succeeds in 25.6 seconds under a 5 GB memory limit and 200% CPU quota.
+
+The APK installs on MT6991. Balanced preview shows GPU 338–1196 MHz, CPU policy0
+339–1800 MHz, policy4 622–2400 MHz, and policy7 798–2700 MHz from the published
+tables. Use in draft updates the editor to GPU 338–1196 MHz. Cancel then leaves
+the stored profile file hash unchanged. No matching app crash appears in the
+inspected crash-buffer tail. Global preset application and profile saving in
+this increment are tested through mocked transport, not device hardware writes.
+
+![Balanced frequency preview on MT6991](verification-2027-01-02/preset-preview.jpg)
+
+M3 remains in progress. Other capability-dependent controls and actual device
+import and automatic game activation still require verification. M4–M7 remain
+subject to their existing gates.

@@ -10,6 +10,7 @@ import '../controller.dart';
 import '../ui.dart';
 import 'app_identity.dart';
 import 'foreground_access_card.dart';
+import 'profile_frequency_preset.dart';
 import 'tuning_screen.dart';
 import 'touch_screen.dart';
 
@@ -134,7 +135,8 @@ class _PerAppScreenState extends State<PerAppScreen> {
                   (entry.value as Map<String, dynamic>?) ?? const {},
                 ),
                 busy: controller.busy,
-                onApply: () => controller.applyPreset(entry.key),
+                onApply: () =>
+                    _previewGlobalPreset(context, controller, entry.key),
                 onDelete: () => controller.deletePreset(entry.key),
               ),
               const SizedBox(height: 10),
@@ -375,8 +377,8 @@ class _PresetTile extends StatelessWidget {
           Expanded(
             child: TextButton.icon(
               onPressed: busy ? null : onApply,
-              icon: const Icon(Icons.play_arrow_outlined, size: 18),
-              label: const Text('Apply'),
+              icon: const Icon(Icons.preview_outlined, size: 18),
+              label: const Text('Preview'),
             ),
           ),
           const SizedBox(width: 8),
@@ -389,6 +391,63 @@ class _PresetTile extends StatelessWidget {
       ),
     );
   }
+}
+
+Future<void> _previewGlobalPreset(
+  BuildContext context,
+  DashController controller,
+  String name,
+) async {
+  final stored = controller.presets[name] as Map<String, dynamic>?;
+  if (stored == null) return;
+  final document = jsonEncode(stored);
+  final controls = _controlSummary(AppProfileData.fromJson(stored));
+  final confirmed = await showDialog<bool>(
+    context: context,
+    builder: (context) => AlertDialog(
+      title: Text('$name preset preview'),
+      scrollable: true,
+      content: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const Text(
+            'Apply these saved settings globally now. This does not assign a per-app profile. The daemon validates supported operations.',
+          ),
+          const SizedBox(height: 12),
+          for (final control in controls) Text(control),
+          ExpansionTile(
+            title: const Text('All saved settings'),
+            children: [
+              SelectableText(
+                const JsonEncoder.withIndent('  ').convert(stored),
+              ),
+            ],
+          ),
+        ],
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(context, false),
+          child: const Text('Cancel'),
+        ),
+        FilledButton(
+          onPressed: () => Navigator.pop(context, true),
+          child: const Text('Apply globally'),
+        ),
+      ],
+    ),
+  );
+  if (confirmed != true || !context.mounted || controller.busy) return;
+  if (jsonEncode(controller.presets[name]) != document) {
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(
+        content: Text('Preset changed. Preview it again before applying.'),
+      ),
+    );
+    return;
+  }
+  await controller.applyPreset(name);
 }
 
 class _ProfileTile extends StatelessWidget {
@@ -641,8 +700,9 @@ class _ProfileEditorState extends State<_ProfileEditor> {
     _useDolby = data.dolby != null;
     _dolby = data.dolby ?? false;
     _useMemoryDvfs = data.memoryDvfs != null;
-    _memoryMin = data.memoryDvfs?.first ?? 754;
-    _memoryMax = data.memoryDvfs?.last ?? 9594;
+    final memorySteps = frequencySteps(widget.controller.memoryDvfsSteps);
+    _memoryMin = data.memoryDvfs?.first ?? memorySteps.firstOrNull ?? 0;
+    _memoryMax = data.memoryDvfs?.last ?? memorySteps.lastOrNull ?? 0;
     _useRefresh = data.refresh != null;
     _refresh = data.refresh ?? 120;
     _useFpsgo = data.fpsgo != null;
@@ -799,9 +859,7 @@ class _ProfileEditorState extends State<_ProfileEditor> {
     displayExpert: widget.initial.displayExpert,
     resolution: widget.initial.resolution,
     zram: widget.initial.zram,
-    memoryDvfs: _useMemoryDvfs
-        ? [_memoryMin * 1_000_000, _memoryMax * 1_000_000]
-        : null,
+    memoryDvfs: _useMemoryDvfs ? [_memoryMin, _memoryMax] : null,
     refresh: _useRefresh ? _refresh : null,
     fpsgo: _useFpsgo ? _fpsgo : null,
     chargeLimit: _useChargeLimit ? _chargeLimit : null,
@@ -809,7 +867,13 @@ class _ProfileEditorState extends State<_ProfileEditor> {
 
   bool _validateChoices() {
     String? error;
-    if (_useGpuRange &&
+    final memorySteps = frequencySteps(widget.controller.memoryDvfsSteps);
+    if (_useMemoryDvfs &&
+        (!memorySteps.contains(_memoryMin) ||
+            !memorySteps.contains(_memoryMax) ||
+            _memoryMin > _memoryMax)) {
+      error = 'Select a supported Memory DVFS range or disable its override';
+    } else if (_useGpuRange &&
         (!_gpuSteps().contains(_gpuMinHz) ||
             !_gpuSteps().contains(_gpuMaxHz) ||
             _gpuMinHz > _gpuMaxHz)) {
@@ -884,6 +948,95 @@ class _ProfileEditorState extends State<_ProfileEditor> {
     if (!ok) {
       setState(() => _validation = widget.controller.error);
     }
+  }
+
+  Future<void> _previewFrequencyPreset(ProfileFrequencyPreset preset) async {
+    final gpuRange = preset.range(_gpuSteps());
+    final cpuRanges = <int, List<int>>{
+      for (final policy in widget.controller.cpuPolicies)
+        if (preset != ProfileFrequencyPreset.custom &&
+            _cpuSteps(policy).isNotEmpty)
+          policy: preset.range(_cpuSteps(policy))!,
+    };
+    final canUpdate = gpuRange != null || cpuRanges.isNotEmpty;
+    String rangeLabel(List<int>? range, int multiplier) => range == null
+        ? 'No range override'
+        : '${_mhz(range.first * multiplier)}–${_mhz(range.last * multiplier)} MHz';
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: Text('${preset.label} preview'),
+        scrollable: true,
+        content: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Text(
+              preset == ProfileFrequencyPreset.custom
+                  ? 'Custom keeps your current draft. Adjust the controls below to create your own configuration.'
+                  : 'CPU/GPU minimums use the lowest published step. Maximums use the highest published step at or below ${preset.maximumPercent}% of each published maximum, or the lowest step when no lower step exists. These are starting points, not measured performance or battery guarantees.',
+            ),
+            const SizedBox(height: 12),
+            const Text(
+              'Only the draft changes. Save Profile persists it. Governors, Memory DVFS, and other settings stay unchanged.',
+            ),
+            if (preset != ProfileFrequencyPreset.custom) ...[
+              const SizedBox(height: 12),
+              ListTile(
+                contentPadding: EdgeInsets.zero,
+                title: const Text('GPU'),
+                subtitle: Text(
+                  gpuRange == null
+                      ? 'Skipped: frequency steps unavailable. Existing override retained.'
+                      : '${_useGpu ? 'GPU profile $_gpu' : rangeLabel(_useGpuRange ? [_gpuMinHz, _gpuMaxHz] : null, 1)}\nNew: ${rangeLabel(gpuRange, 1)}${_useGpu ? '\nGPU profile override will be removed.' : ''}',
+                ),
+              ),
+              for (final policy in widget.controller.cpuPolicies)
+                ListTile(
+                  contentPadding: EdgeInsets.zero,
+                  title: Text('CPU policy$policy'),
+                  subtitle: Text(
+                    cpuRanges[policy] == null
+                        ? 'Skipped: frequency steps unavailable. Existing override retained.'
+                        : '${rangeLabel(_useCpuRange[policy] == true ? [_cpuMinKHz[policy]!, _cpuMaxKHz[policy]!] : null, 1000)}\nNew: ${rangeLabel(cpuRanges[policy], 1000)}',
+                  ),
+                ),
+              if (widget.controller.cpuPolicies.isEmpty)
+                const Text('CPU skipped: no detected policies.'),
+              if (!canUpdate)
+                const Text('No supported frequency ranges to update.'),
+            ],
+          ],
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: Text(
+              preset == ProfileFrequencyPreset.custom ? 'Close' : 'Cancel',
+            ),
+          ),
+          if (preset != ProfileFrequencyPreset.custom)
+            FilledButton(
+              onPressed: canUpdate ? () => Navigator.pop(context, true) : null,
+              child: const Text('Use in draft'),
+            ),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) return;
+    setState(() {
+      if (gpuRange != null) {
+        _useGpu = false;
+        _useGpuRange = true;
+        _gpuMinHz = gpuRange.first;
+        _gpuMaxHz = gpuRange.last;
+      }
+      for (final MapEntry(key: policy, value: range) in cpuRanges.entries) {
+        _useCpuRange[policy] = true;
+        _cpuMinKHz[policy] = range.first;
+        _cpuMaxKHz[policy] = range.last;
+      }
+    });
   }
 
   @override
@@ -978,6 +1131,25 @@ class _ProfileEditorState extends State<_ProfileEditor> {
                         ),
                         value: _enabled,
                         onChanged: (value) => setState(() => _enabled = value),
+                      ),
+                      ListTile(
+                        contentPadding: EdgeInsets.zero,
+                        title: const Text('Frequency presets'),
+                        subtitle: const Text(
+                          'Preview a starting point, then customize the draft.',
+                        ),
+                        trailing: PopupMenuButton<ProfileFrequencyPreset>(
+                          tooltip: 'Preview frequency preset',
+                          icon: const Icon(Icons.tune),
+                          onSelected: _previewFrequencyPreset,
+                          itemBuilder: (context) => [
+                            for (final preset in ProfileFrequencyPreset.values)
+                              PopupMenuItem(
+                                value: preset,
+                                child: Text(preset.label),
+                              ),
+                          ],
+                        ),
                       ),
                     ],
                   ),
@@ -1258,45 +1430,29 @@ class _ProfileEditorState extends State<_ProfileEditor> {
                               ),
                           ],
                         ),
-                      SwitchListTile(
-                        contentPadding: EdgeInsets.zero,
-                        title: const Text('Memory DVFS'),
-                        value: _useMemoryDvfs,
-                        onChanged: (value) =>
-                            setState(() => _useMemoryDvfs = value),
+                      FrequencyRangeField(
+                        title: 'Memory DVFS',
+                        subtitle:
+                            '${frequencySteps(widget.controller.memoryDvfsSteps).length} kernel steps',
+                        enabled: _useMemoryDvfs,
+                        stepsHz: widget.controller.memoryDvfsSteps,
+                        minHz: _memoryMin,
+                        maxHz: _memoryMax,
+                        onToggle: (value) => setState(() {
+                          _useMemoryDvfs = value;
+                          if (value) {
+                            final steps = frequencySteps(
+                              widget.controller.memoryDvfsSteps,
+                            );
+                            _memoryMin = steps.first;
+                            _memoryMax = steps.last;
+                          }
+                        }),
+                        onChanged: (min, max) => setState(() {
+                          _memoryMin = min;
+                          _memoryMax = max;
+                        }),
                       ),
-                      if (_useMemoryDvfs) ...[
-                        _ToggleSlider(
-                          title: 'Memory floor (MHz)',
-                          enabled: true,
-                          onToggle: (_) {},
-                          value: _memoryMin.toDouble(),
-                          min: 754,
-                          max: 9594,
-                          label: '$_memoryMin MHz',
-                          onChanged: (value) => setState(
-                            () => _memoryMin = value.toInt().clamp(
-                              754,
-                              _memoryMax,
-                            ),
-                          ),
-                        ),
-                        _ToggleSlider(
-                          title: 'Memory ceiling (MHz)',
-                          enabled: true,
-                          onToggle: (_) {},
-                          value: _memoryMax.toDouble(),
-                          min: 754,
-                          max: 9594,
-                          label: '$_memoryMax MHz',
-                          onChanged: (value) => setState(
-                            () => _memoryMax = value.toInt().clamp(
-                              _memoryMin,
-                              9594,
-                            ),
-                          ),
-                        ),
-                      ],
                       SwitchListTile(
                         contentPadding: EdgeInsets.zero,
                         title: const Text('Refresh rate'),
