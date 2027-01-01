@@ -13,8 +13,10 @@ use std::os::android::net::SocketAddrExt;
 use std::os::linux::net::SocketAddrExt;
 use std::os::unix::net::{SocketAddr, UnixListener, UnixStream};
 
-/// The UID of the Dash Manager app. The module writes it next to the state.
-const APP_UID_FILE: &str = "app.uid";
+/// The UID of the Dash Manager app from `app.uid`, if readable.
+fn app_uid() -> Option<u32> {
+    dash_manager_daemon::store::app_uid()
+}
 
 fn main() {
     if std::env::args().any(|argument| argument == "selftest") {
@@ -75,6 +77,8 @@ fn serve() -> Result<(), String> {
     // Held for the life of the daemon: a second instance exits instead of
     // unlinking the live socket and writing the same nodes.
     let _lock = dash_manager_daemon::lock::acquire(&state.join("dashd.lock"))?;
+    // The diagnostics log is kept on disk so failures survive a restart.
+    dash_manager_daemon::diagnostics::load();
     let address = SocketAddr::from_abstract_name(protocol::SOCKET_NAME.as_bytes())
         .map_err(|error| format!("socket address: {error}"))?;
     let listener = UnixListener::bind_addr(&address)
@@ -204,8 +208,36 @@ fn serve_client(stream: UnixStream) -> Result<(), String> {
         writer
             .write_all(format!("{answer}\n").as_bytes())
             .map_err(|error| format!("write: {error}"))?;
+        if service::restart_requested() {
+            // The answer is out; replace this process with a fresh daemon.
+            // exec keeps the flock and the socket open, so there is no
+            // window where a second daemon could race this one.
+            let error = restart();
+            eprintln!("dashd: restart: {error}");
+            return Err(error);
+        }
     }
     Ok(())
+}
+
+/// Replace the current process with a fresh daemon.
+fn restart() -> String {
+    use std::ffi::CString;
+    use std::os::unix::ffi::OsStrExt;
+    let executable = match std::env::current_exe() {
+        Ok(path) => path,
+        Err(error) => return format!("current executable: {error}"),
+    };
+    let Ok(raw) = CString::new(executable.as_os_str().as_bytes()) else {
+        return "current executable contains a null byte".into();
+    };
+    // SAFETY: execv replaces the process image; `raw` is a valid C string
+    // pointing to an existing executable and argv has one null terminator.
+    let argv = [raw.as_ptr(), std::ptr::null()];
+    unsafe {
+        libc::execv(raw.as_ptr(), argv.as_ptr());
+    }
+    format!("execv: {}", std::io::Error::last_os_error())
 }
 
 /// The UID of the process on the other end of a Unix socket.
@@ -238,11 +270,7 @@ fn peer_uid(stream: &UnixStream) -> Result<u32, String> {
 }
 
 fn allowed_uid() -> Result<u32, String> {
-    std::fs::read_to_string(dash_manager_daemon::store::state_dir().join(APP_UID_FILE))
-        .map_err(|error| format!("read {APP_UID_FILE}: {error}"))?
-        .trim()
-        .parse()
-        .map_err(|_| format!("{APP_UID_FILE} is not a numeric uid"))
+    app_uid().ok_or_else(|| "read app.uid: missing or not a numeric uid".to_string())
 }
 
 #[cfg(test)]

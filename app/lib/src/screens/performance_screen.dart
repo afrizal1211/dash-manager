@@ -11,149 +11,150 @@ class PerformanceScreen extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return DashView(
+    return ScreenList(
       builder: (context, controller) {
         final gpu = controller.gpu;
         final gpuMin = (gpu['minHz'] as num?)?.toInt() ?? 338000000;
         final gpuMax = (gpu['maxHz'] as num?)?.toInt() ?? 1612000000;
 
-        return ListView(
-          padding: const EdgeInsets.all(16),
-          children: [
-            if (controller.error != null) ...[
-              ErrorBanner(message: controller.error!),
-              const SizedBox(height: 12),
-            ],
-            SurfaceCard(
-              title: 'GPU profile',
-              subtitle: '0 restores driver defaults',
-              trailing: OwnedBadge(owned: controller.owned.contains('gpu')),
-              child: SegmentedButton<int>(
-                emptySelectionAllowed: true,
-                segments: const [
-                  ButtonSegment(value: 0, label: Text('Default')),
-                  ButtonSegment(value: 1, label: Text('Balanced')),
-                  ButtonSegment(value: 2, label: Text('Max')),
-                  ButtonSegment(value: 3, label: Text('Save')),
-                ],
-                selected: {
-                  if (controller.applied('gpu')['profile']
-                      case final num profile)
-                    profile.toInt(),
-                },
-                onSelectionChanged: controller.busy
-                    ? null
-                    : (selection) => controller.setGpuProfile(selection.first),
-              ),
+        return [
+          const SectionHeader(title: 'GPU'),
+          SurfaceCard(
+            title: 'GPU profile',
+            subtitle: '0 restores driver defaults',
+            leading: const Icon(Icons.speed_outlined),
+            trailing: OwnedBadge(owned: controller.owned.contains('gpu')),
+            child: SegmentedButton<int>(
+              emptySelectionAllowed: true,
+              segments: const [
+                ButtonSegment(value: 0, label: Text('Default')),
+                ButtonSegment(value: 1, label: Text('Balanced')),
+                ButtonSegment(value: 2, label: Text('Max')),
+                ButtonSegment(value: 3, label: Text('Save')),
+              ],
+              selected: {
+                if (controller.applied('gpu')['profile'] case final num profile)
+                  profile.toInt(),
+              },
+              onSelectionChanged: controller.busy
+                  ? null
+                  : (selection) => controller.setGpuProfile(selection.first),
             ),
-            const SizedBox(height: 12),
-            SurfaceCard(
-              title: 'GPU range',
-              subtitle: 'GED ladder bounds',
-              trailing: OwnedBadge(
-                owned: controller.owned.contains('gpuRange'),
-              ),
-              child: _RangeControl(
-                label: 'Floor / ceiling',
-                minValue: 338,
-                maxValue: 1612,
-                low: (gpuMin ~/ 1_000_000).clamp(338, 1612),
-                high: (gpuMax ~/ 1_000_000).clamp(338, 1612),
-                unit: 'MHz',
-                enabled: !controller.busy,
-                onChanged: (low, high) =>
-                    controller.setGpuRange(low * 1_000_000, high * 1_000_000),
-              ),
+          ),
+          const SizedBox(height: 12),
+          SurfaceCard(
+            title: 'GPU range',
+            subtitle: 'GED ladder bounds',
+            leading: const Icon(Icons.tune),
+            trailing: OwnedBadge(owned: controller.owned.contains('gpuRange')),
+            child: _RangeControl(
+              label: 'Floor / ceiling',
+              minValue: 338,
+              maxValue: 1612,
+              low: (gpuMin ~/ 1_000_000).clamp(338, 1612),
+              high: (gpuMax ~/ 1_000_000).clamp(338, 1612),
+              unit: 'MHz',
+              enabled: !controller.busy,
+              onChanged: (low, high) =>
+                  controller.setGpuRange(low * 1_000_000, high * 1_000_000),
             ),
-            const SizedBox(height: 12),
-            SurfaceCard(
-              title: 'GPU governor',
-              subtitle: 'Mali devfreq policy',
-              trailing: OwnedBadge(
-                owned: controller.owned.contains('gpuGovernor'),
-              ),
-              child: Wrap(
-                spacing: 8,
-                children: [
-                  for (final governor in controller.gpuGovernors)
-                    ChoiceChip(
-                      label: Text(governor),
-                      selected: controller.gpuGovernor == governor,
-                      disabledColor: DashColors.surfaceHigh,
-                      onSelected: controller.busy
-                          ? null
-                          : (_) => controller.setGpuGovernor(governor),
-                    ),
-                ],
-              ),
+          ),
+          const SizedBox(height: 12),
+          SurfaceCard(
+            title: 'GPU governor',
+            subtitle: 'Mali devfreq policy',
+            leading: const Icon(Icons.settings_suggest_outlined),
+            trailing: OwnedBadge(
+              owned: controller.owned.contains('gpuGovernor'),
             ),
-            for (final policy in controller.cpuPolicies) ...[
-              const SizedBox(height: 12),
-              _CpuClusterCard(policy: policy, controller: controller),
-            ],
-            const SizedBox(height: 12),
-            _MemoryDvfsCard(controller: controller),
-            const SizedBox(height: 12),
-            SurfaceCard(
-              title: 'Thermal guard',
-              subtitle: controller.thermalLimited
-                  ? 'CPU capped: device is at or above the ceiling'
-                  : 'Caps CPU frequency above a temperature ceiling',
-              trailing: OwnedBadge(owned: controller.thermalLimited),
-              child: Wrap(
-                spacing: 8,
-                runSpacing: 8,
-                children: [
-                  for (final (celsius, label) in [
-                    (0, 'Off'),
-                    (45, '45 °C'),
-                    (50, '50 °C'),
-                    (55, '55 °C'),
-                    (60, '60 °C'),
-                  ])
-                    ChoiceChip(
-                      label: Text(label),
-                      selected: controller.thermalGuardC == celsius,
-                      onSelected: controller.busy
-                          ? null
-                          : (_) => controller.setThermalGuard(celsius),
-                    ),
-                ],
-              ),
-            ),
-            const SizedBox(height: 12),
-            SurfaceCard(
-              title: 'MediaTek FPSGO',
-              subtitle: 'Frame-aware scheduler',
-              trailing: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  OwnedBadge(owned: controller.owns('fpsgo')),
-                  const SizedBox(width: 8),
-                  Switch(
-                    value: controller.fpsgo == 1,
-                    onChanged: controller.busy
+            child: Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              children: [
+                for (final governor in controller.gpuGovernors)
+                  ChoiceChip(
+                    label: Text(governor),
+                    selected: controller.gpuGovernor == governor,
+                    onSelected: controller.busy
                         ? null
-                        : (enabled) => controller.setFpsgo(enabled),
+                        : (_) => controller.setGpuGovernor(governor),
                   ),
-                  IconButton(
-                    tooltip: 'Release fpsgo',
-                    onPressed: controller.busy || !controller.owns('fpsgo')
-                        ? null
-                        : () => controller.releaseControl('fpsgo'),
-                    icon: const Icon(Icons.restore, size: 18),
-                  ),
-                ],
-              ),
-              child: Text(
-                controller.fpsgo == null
-                    ? 'Node unavailable'
-                    : 'Enabled: ${controller.fpsgo}',
-                style: Theme.of(context).textTheme.bodySmall,
-              ),
+              ],
             ),
+          ),
+          const SizedBox(height: 12),
+          const SectionHeader(
+            title: 'CPU',
+            subtitle: 'Governor and frequency window',
+          ),
+          for (final policy in controller.cpuPolicies) ...[
+            _CpuClusterCard(policy: policy, controller: controller),
+            const SizedBox(height: 12),
           ],
-        );
+          const SectionHeader(title: 'MEMORY & THERMAL'),
+          _MemoryDvfsCard(controller: controller),
+          const SizedBox(height: 12),
+          SurfaceCard(
+            title: 'Thermal guard',
+            subtitle: controller.thermalLimited
+                ? 'CPU capped: device is at or above the ceiling'
+                : 'Caps CPU frequency above a temperature ceiling',
+            leading: const Icon(Icons.thermostat),
+            trailing: OwnedBadge(owned: controller.thermalLimited),
+            child: Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              children: [
+                for (final (celsius, label) in [
+                  (0, 'Off'),
+                  (45, '45 °C'),
+                  (50, '50 °C'),
+                  (55, '55 °C'),
+                  (60, '60 °C'),
+                ])
+                  ChoiceChip(
+                    label: Text(label),
+                    selected: controller.thermalGuardC == celsius,
+                    onSelected: controller.busy
+                        ? null
+                        : (_) => controller.setThermalGuard(celsius),
+                  ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 12),
+          SurfaceCard(
+            title: 'MediaTek FPSGO',
+            subtitle: 'Frame-aware scheduler',
+            leading: const Icon(Icons.memory_outlined),
+            trailing: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                OwnedBadge(owned: controller.owns('fpsgo')),
+                const SizedBox(width: 8),
+                Switch(
+                  value: controller.fpsgo == 1,
+                  onChanged: controller.busy
+                      ? null
+                      : (enabled) => controller.setFpsgo(enabled),
+                ),
+                IconButton(
+                  tooltip: 'Release fpsgo',
+                  onPressed: controller.busy || !controller.owns('fpsgo')
+                      ? null
+                      : () => controller.releaseControl('fpsgo'),
+                  icon: const Icon(Icons.restore, size: 18),
+                ),
+              ],
+            ),
+            child: Text(
+              controller.fpsgo == null
+                  ? 'Node unavailable'
+                  : 'Enabled: ${controller.fpsgo}',
+              style: Theme.of(context).textTheme.bodySmall,
+            ),
+          ),
+        ];
       },
     );
   }
@@ -261,7 +262,7 @@ class _RangeControlState extends State<_RangeControl> {
       children: [
         Text(
           '${widget.label}: $_low - $_high ${widget.unit}',
-          style: const TextStyle(color: DashColors.text),
+          style: TextStyle(color: DashPalette.of(context).text),
         ),
         Slider(
           value: _low.toDouble(),
@@ -316,6 +317,7 @@ class _CpuClusterCard extends StatelessWidget {
     return SurfaceCard(
       title: 'CPU policy$policy',
       subtitle: '$floor - $ceiling kHz available, now $curKHz kHz',
+      leading: const Icon(Icons.developer_board_outlined),
       trailing: OwnedBadge(
         owned:
             controller.owned.contains('cpuGovernor$policy') ||
@@ -331,7 +333,6 @@ class _CpuClusterCard extends StatelessWidget {
                 ChoiceChip(
                   label: Text(name),
                   selected: governor == name,
-                  disabledColor: DashColors.surfaceHigh,
                   onSelected: controller.busy
                       ? null
                       : (_) => controller.setCpuGovernor(policy, name),

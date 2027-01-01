@@ -28,6 +28,22 @@ pub fn path() -> PathBuf {
     state_dir().join(PROFILES_FILE)
 }
 
+/// The UID of the Dash Manager app, written by the root module into
+/// `app.uid`. The daemon refuses every peer but this UID (and root).
+pub fn app_uid() -> Option<u32> {
+    fs::read_to_string(state_dir().join("app.uid"))
+        .ok()
+        .and_then(|text| text.trim().parse().ok())
+}
+
+/// One lock for every test that reads or writes `DASH_MANAGER_STATE_DIR` or
+/// the process-wide diagnostics log, so test binaries stay race-free.
+#[cfg(test)]
+pub fn test_lock() -> std::sync::MutexGuard<'static, ()> {
+    static LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    LOCK.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
 /// Load the config from `path`, returning an empty config when it does not
 /// exist yet. A corrupt file is an error: the app is told rather than having
 /// its silently discarded.
@@ -84,6 +100,7 @@ mod tests {
 
     #[test]
     fn a_missing_file_loads_as_an_empty_config() {
+        let _guard = crate::store::test_lock();
         let dir = std::env::temp_dir().join(format!("dash-store-{}-empty", std::process::id()));
         let path = dir.join("nested/app-profiles.json");
         assert_eq!(load_from(&path).unwrap(), Config::default());
@@ -92,6 +109,7 @@ mod tests {
 
     #[test]
     fn a_saved_config_round_trips_atomically() {
+        let _guard = crate::store::test_lock();
         let dir = std::env::temp_dir().join(format!("dash-store-{}-save", std::process::id()));
         let path = dir.join("app-profiles.json");
         let config =
@@ -105,6 +123,7 @@ mod tests {
 
     #[test]
     fn a_corrupt_file_is_an_error_not_an_empty_config() {
+        let _guard = crate::store::test_lock();
         let dir = std::env::temp_dir().join(format!("dash-store-{}-bad", std::process::id()));
         let path = dir.join("app-profiles.json");
         std::fs::create_dir_all(&dir).unwrap();

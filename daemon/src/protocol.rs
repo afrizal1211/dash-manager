@@ -16,7 +16,35 @@
 use serde_json::Value;
 
 /// Protocol revision. The app refuses a daemon it does not speak to.
-pub const VERSION: &str = "1";
+///
+/// 2: diagnostics log persists across restarts, `GET settings` carries the
+/// charge limit, `ACTION daemon.restart`, self-test covers module/daemon
+/// version and app UID.
+pub const VERSION: &str = "2";
+
+/// The module version this daemon ships in, matching `module/module.prop`.
+/// `tools/test-module-contract.sh` keeps the module and app versions in step;
+/// the daemon only needs its own copy to report drift in the self-test.
+pub const MODULE_VERSION: &str = "v0.1.6";
+
+/// Where the installed root module keeps its `module.prop`.
+pub const MODULE_PROP_PATH: &str = "/data/adb/modules/dash-manager/module.prop";
+
+/// The `version=` line of a `module.prop` document.
+pub fn parse_module_version(prop: &str) -> Option<String> {
+    prop.lines()
+        .find_map(|line| line.strip_prefix("version="))
+        .map(str::trim)
+        .filter(|version| !version.is_empty())
+        .map(str::to_string)
+}
+
+/// The installed module's version, or `None` when it is not published.
+pub fn module_version() -> Option<String> {
+    std::fs::read_to_string(MODULE_PROP_PATH)
+        .ok()
+        .and_then(|prop| parse_module_version(&prop))
+}
 
 /// Control socket: an abstract Unix socket (`@dash-manager-dashd`).
 ///
@@ -73,5 +101,13 @@ mod tests {
     fn answers_are_prefixed() {
         assert_eq!(ok(serde_json::json!({"hz": 1612})), r#"OK {"hz":1612}"#);
         assert_eq!(err("bad range"), "ERR bad range");
+    }
+
+    #[test]
+    fn the_module_version_is_read_from_the_prop_document() {
+        let prop = "id=dash-manager\nname=Dash Manager\nversion=v0.1.6\nversionCode=106\n";
+        assert_eq!(parse_module_version(prop).as_deref(), Some("v0.1.6"));
+        assert_eq!(parse_module_version("version=\n"), None);
+        assert_eq!(parse_module_version("name=Dash Manager\n"), None);
     }
 }

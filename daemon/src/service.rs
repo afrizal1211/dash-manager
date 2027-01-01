@@ -1128,6 +1128,15 @@ impl Service {
     }
 }
 
+/// Set by `ACTION daemon.restart`; the serving thread reads it after the
+/// answer is written and replaces the process.
+static RESTART: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Whether a restart was requested.
+pub fn restart_requested() -> bool {
+    RESTART.load(std::sync::atomic::Ordering::SeqCst)
+}
+
 /// Dispatch one request line and return one answer line.
 pub fn handle(line: &str) -> String {
     match handle_inner(line) {
@@ -1328,6 +1337,8 @@ fn get(target: &str) -> Result<Value, String> {
                     })
                 }),
                 "bypassActive": charging::bypass_active(),
+                "chargeLimitSupported": charging::charge_limit_supported(),
+                "chargeLimit": charging::charge_limit(),
                 "fpsgo": node::read_number(Path::new(dash::FPSGO_ENABLE)).ok(),
                 "owned": service.owned_names(),
                 "activeApp": service.active_app,
@@ -1784,6 +1795,34 @@ fn selftest() -> Value {
         if listening { "ok" } else { "drift" },
         format!("@{} listening={listening}", protocol::SOCKET_NAME),
     ));
+    // The module version comes from the installed module's module.prop; the
+    // daemon cannot see the APK's version, the app compares that itself.
+    match protocol::module_version() {
+        Some(version) if version == protocol::MODULE_VERSION => {
+            checks.push(selftest_entry("module", "ok", format!("module {version}")))
+        }
+        Some(version) => checks.push(selftest_entry(
+            "module",
+            "drift",
+            format!(
+                "installed module {version}, daemon expects {}",
+                protocol::MODULE_VERSION
+            ),
+        )),
+        None => checks.push(selftest_entry(
+            "module",
+            "unsupported",
+            "module version not published",
+        )),
+    }
+    match store::app_uid() {
+        Some(uid) => checks.push(selftest_entry("app-uid", "ok", format!("uid {uid}"))),
+        None => checks.push(selftest_entry(
+            "app-uid",
+            "drift",
+            "app.uid is missing or not a numeric uid",
+        )),
+    }
     let mut cpu_policies = 0usize;
     for policy in dash::CPU_POLICIES {
         let name = format!("cpu-policy-{policy}");
@@ -1987,16 +2026,6 @@ fn selftest() -> Value {
         ),
     ));
     let summary = selftest_summary(&checks);
-    diagnostics::record(
-        diagnostics::AREA_CONTROL,
-        if summary["drift"].as_u64().unwrap_or(0) == 0 {
-            "info"
-        } else {
-            "warn"
-        },
-        "selftest",
-        &summary.to_string(),
-    );
     json!({
         "device": "dash",
         "gpuLadderSteps": crate::gpu::ladder_hz().map(|ladder| ladder.len()).unwrap_or(0),
@@ -2017,6 +2046,18 @@ fn action(name: &str) -> Result<Value, String> {
             Ok(json!({"released": true, "errors": errors}))
         }
         "selftest" => Ok(selftest()),
+        "daemon.restart" => {
+            // Give owned controls back to the device before replacing the
+            // process: a restart is a clean slate, not a silent carry-over.
+            // A control the hardware refuses to restore is reported, and the
+            // restart still happens so the daemon never becomes un-restartable.
+            // The answer is written before the exec happens.
+            let mut state = service();
+            let errors = state.release_all(None);
+            drop(state);
+            RESTART.store(true, std::sync::atomic::Ordering::SeqCst);
+            Ok(json!({"restarting": true, "errors": errors}))
+        }
         "diagnostics.clear" => {
             diagnostics::clear();
             Ok(json!({"cleared": true}))
@@ -2208,6 +2249,49 @@ mod tests {
     }
 
     #[test]
+    fn set_charge_limit_refuses_an_invalid_percent_over_the_protocol() {
+        let _guard = crate::store::test_lock();
+        for bad in [
+            "SET charge.limit 49",
+            "SET charge.limit 101",
+            "SET charge.limit abc",
+        ] {
+            let answer = handle(bad);
+            assert!(answer.starts_with("ERR "), "{bad}: {answer}");
+            assert!(answer.contains("charge limit"), "{bad}: {answer}");
+        }
+    }
+
+    #[test]
+    fn the_settings_report_includes_the_charge_limit() {
+        let _guard = crate::store::test_lock();
+        let answer = handle("GET settings");
+        // Without GPU/kernel nodes `GET settings` reports the missing node;
+        // with them it must carry the charge limit fields.
+        if answer.starts_with("OK ") {
+            let value: Value = serde_json::from_str(answer.strip_prefix("OK ").unwrap()).unwrap();
+            assert!(value.get("chargeLimitSupported").is_some(), "{value}");
+            assert!(value.get("chargeLimit").is_some(), "{value}");
+        } else {
+            assert!(
+                answer.contains("available_frequencies") || answer.contains("No such file"),
+                "{answer}"
+            );
+        }
+    }
+
+    #[test]
+    fn the_selftest_does_not_grow_the_diagnostics_log() {
+        let (_guard, dir) = test_state_dir("selftest-log");
+        diagnostics::clear();
+        let before = diagnostics::entries().len();
+        let answer = handle("ACTION selftest");
+        assert!(answer.starts_with("OK "), "{answer}");
+        assert_eq!(diagnostics::entries().len(), before);
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
     fn the_selftest_summary_counts_every_state() {
         let checks = vec![
             selftest_entry("a", "ok", "fine"),
@@ -2240,6 +2324,8 @@ mod tests {
         for expected in [
             "daemon",
             "socket",
+            "module",
+            "app-uid",
             "gpu",
             "display",
             "charging",
@@ -2283,6 +2369,7 @@ mod tests {
 
     #[test]
     fn an_invalid_set_is_answered_with_an_error_line() {
+        let _guard = crate::store::test_lock();
         let answer = handle("SET brightness 0");
         assert!(answer.starts_with("ERR "), "unexpected answer: {answer}");
     }
@@ -2296,9 +2383,9 @@ mod tests {
     /// Tests that touch the config file run under a shared lock because the
     /// state directory override is a process-wide environment variable.
     fn test_state_dir(name: &str) -> (std::sync::MutexGuard<'static, ()>, std::path::PathBuf) {
-        static LOCK: std::sync::OnceLock<Mutex<()>> = std::sync::OnceLock::new();
-        let guard = LOCK.get_or_init(|| Mutex::new(())).lock().unwrap();
+        let guard = crate::store::test_lock();
         let dir = std::env::temp_dir().join(format!("dash-service-{}-{name}", std::process::id()));
+        std::fs::remove_dir_all(&dir).ok();
         std::fs::create_dir_all(&dir).unwrap();
         // SAFETY: the lock above serializes every reader and writer of the
         // override within this test binary.

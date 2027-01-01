@@ -20,7 +20,7 @@ against the installed app's UID.
 
 ## Install
 
-1. Flash `Dash-Manager-0.1.0-KernelSU-Next-Magisk.zip` in KernelSU Next or
+1. Flash `Dash-Manager-0.1.6-KernelSU-Next-Magisk.zip` in KernelSU Next or
    Magisk. It installs `bin/dashd`, installs `DashManager.apk`, writes the app
    UID to `/data/adb/dash-manager/app.uid`, and starts the daemon on boot.
 2. Reboot.
@@ -84,10 +84,22 @@ installed and shows a connection error once the daemon is gone.
 - **Self-test**: `ACTION selftest` is read-only. It reports `{device,
   gpuLadderSteps, cpuPolicies, backlightMaxRaw, checks:[{name, state,
   detail}], summary:{ok, drift, unsupported, idle, other}}` for daemon,
-  socket, cpu-policy-0/4/7, gpu, display, charging, charge-limit, bypass,
-  touch, touch-resampler, zram, memory-dvfs, thermal-guard, system-colors,
-  resolution, per-app and fpsgo. The Diagnostics screen can copy the whole
-  report as text.
+  socket, module, app-uid, cpu-policy-0/4/7, gpu, display, charging,
+  charge-limit, bypass, touch, touch-resampler, zram, memory-dvfs,
+  thermal-guard, system-colors, resolution, per-app and fpsgo. The Diagnostics
+  screen runs it automatically when opened and can copy the whole report as
+  text. The self-test never writes to the daemon log.
+- **Diagnostics log**: failures and refusals are kept in memory and in
+  `diagnostics.json` inside the state directory (at most 200 entries), so the
+  log survives a daemon restart or reboot. `ACTION diagnostics.clear` empties
+  both.
+- **Daemon restart**: `ACTION daemon.restart` releases every owned control,
+  then replaces the daemon process with a fresh one (the lock is inherited, so
+  no second daemon can race it).
+- **Foreground detection**: the accessibility service sends
+  `ACTION app.foreground <package>` to the daemon directly over the socket,
+  so per-app profiles keep switching while the app is closed. When the app is
+  open, the Flutter layer also refreshes to reflect the new state.
 
 ## Protocol
 
@@ -112,14 +124,16 @@ SET app.profiles.import <json | base64:...>
 ACTION app.foreground <package> | app.leave | app.clear <package>
 ACTION release <control> | release.all | selftest | zram.compact
 ACTION resolution.reset | refresh.reset | diagnostics.clear
+ACTION daemon.restart
 ACTION preset.save <name> <json> | preset.delete <name>
 ACTION preset.apply <name> | preset.release
 ```
 
 Answers are `OK <json>` or `ERR <message>`.
 
-`GET charging` includes `chargeLimitSupported` and `chargeLimit`. The charge
-limit is ownership bit `1 << 28` (`chargeLimit`, JSON target `{"limit": n}`).
+`GET charging` includes `chargeLimitSupported` and `chargeLimit`; `GET
+settings` includes the same two fields. The charge limit is ownership bit
+`1 << 28` (`chargeLimit`, JSON target `{"limit": n}`).
 
 ## Local verification
 

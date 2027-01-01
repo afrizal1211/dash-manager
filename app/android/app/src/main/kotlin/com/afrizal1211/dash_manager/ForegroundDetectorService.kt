@@ -2,10 +2,17 @@ package com.afrizal1211.dash_manager
 
 import android.accessibilityservice.AccessibilityService
 import android.view.accessibility.AccessibilityEvent
+import java.util.concurrent.ExecutorService
+import java.util.concurrent.Executors
 
 /**
- * Reports the foreground package to the Flutter layer. It never reads window
- * text or any user content: only the package name of the window that changed.
+ * Reports the foreground package to the daemon and, while the app is open,
+ * to the Flutter layer. It never reads window text or any user content: only
+ * the package name of the window that changed.
+ *
+ * The daemon is told directly over its socket, so per-app profiles keep
+ * switching while Dash Manager is closed. The daemon authenticates this
+ * process by UID, exactly like the Flutter transport.
  */
 class ForegroundDetectorService : AccessibilityService() {
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
@@ -25,9 +32,25 @@ class ForegroundDetectorService : AccessibilityService() {
         @Volatile
         var lastPackage: String? = null
 
+        // One worker: socket calls block and must stay off the main thread,
+        // and a slow answer must not queue up a second identical request.
+        private val worker: ExecutorService = Executors.newSingleThreadExecutor()
+
+        @Volatile
+        private var lastSent: String? = null
+
         fun publish(packageName: String) {
             lastPackage = packageName
             listener?.invoke(packageName)
+            if (packageName == lastSent) return
+            lastSent = packageName
+            worker.execute {
+                val answer = DaemonChannel.exchange("ACTION app.foreground $packageName")
+                if (answer.startsWith("ERR ")) {
+                    // Let the next event retry instead of suppressing it.
+                    if (lastSent == packageName) lastSent = null
+                }
+            }
         }
     }
 }

@@ -16,9 +16,9 @@ class FakeTransport implements DaemonTransport {
 
 void main() {
   test('an OK answer carries the decoded value', () {
-    final answer = parseAnswer('OK {"device":"dash","version":"1"}');
+    final answer = parseAnswer('OK {"device":"dash","version":"2"}');
     expect(answer, isA<DaemonOk>());
-    expect((answer as DaemonOk).value, {'device': 'dash', 'version': '1'});
+    expect((answer as DaemonOk).value, {'device': 'dash', 'version': '2'});
   });
 
   test('an ERR answer carries the message', () {

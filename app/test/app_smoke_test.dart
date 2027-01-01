@@ -117,7 +117,7 @@ Map<String, dynamic> _selftest() => {
   'cpuPolicies': 3,
   'backlightMaxRaw': 4094,
   'checks': [
-    {'name': 'daemon', 'state': 'ok', 'detail': 'version 1, pid 42'},
+    {'name': 'daemon', 'state': 'ok', 'detail': 'version 2, pid 42'},
     {
       'name': 'charging',
       'state': 'ok',
@@ -228,7 +228,7 @@ void mockDaemon({
     'GET system.colors': 'OK ${jsonEncode(_systemColors())}',
     'GET thermal': 'OK ${jsonEncode(_thermal())}',
     'GET diagnostics': 'OK ${jsonEncode(_diagnostics())}',
-    'GET daemon': 'OK {"device":"dash","version":"1"}',
+    'GET daemon': 'OK {"device":"dash","version":"2"}',
     'ACTION diagnostics.clear': 'OK {"cleared": true}',
   };
   TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
@@ -1080,7 +1080,7 @@ void main() {
     await pumpApp(tester, controller);
 
     expect(find.text('Daemon version'), findsOneWidget);
-    expect(find.text('1'), findsWidgets);
+    expect(find.text('2'), findsWidgets);
 
     final tile = find.widgetWithText(ListTile, 'Daemon');
     await tester.scrollUntilVisible(

@@ -624,6 +624,9 @@ class DashController extends ChangeNotifier {
 
   Future<bool> releaseAll() => _send('ACTION', 'release.all');
 
+  /// Ask the daemon to replace itself with a fresh process.
+  Future<bool> restartDaemon() => _send('ACTION', 'daemon.restart');
+
   Future<bool> setBrightness(int level) => _send('SET', 'brightness $level');
 
   Future<bool> setSwappiness(int value) => _send('SET', 'swappiness $value');

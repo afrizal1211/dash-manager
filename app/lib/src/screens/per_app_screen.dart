@@ -50,128 +50,130 @@ class PerAppScreen extends StatelessWidget {
     return DashView(
       builder: (context, controller) {
         final entries = controller.profiles.entries.toList();
-        return ListView(
-          padding: const EdgeInsets.all(16),
-          children: [
-            if (controller.error != null) ...[
-              ErrorBanner(message: controller.error!),
-              const SizedBox(height: 12),
-            ],
-            SurfaceCard(
-              title: 'Foreground app',
-              subtitle: 'Enabled via Accessibility service in Android settings',
-              child: Row(
-                children: [
-                  Expanded(
-                    child: Text(
-                      controller.activeApp ?? 'none',
-                      style: const TextStyle(color: DashColors.text),
+        final palette = DashPalette.of(context);
+        return ScreenList(
+          builder: (context, controller) {
+            return [
+              SurfaceCard(
+                title: 'Foreground app',
+                subtitle:
+                    'Enabled via Accessibility service in Android settings',
+                leading: const Icon(Icons.apps_outlined),
+                child: Row(
+                  children: [
+                    Expanded(
+                      child: Text(
+                        controller.activeApp ?? 'none',
+                        style: TextStyle(color: palette.text),
+                      ),
                     ),
+                    TextButton(
+                      onPressed: controller.busy || controller.activeApp == null
+                          ? null
+                          : () =>
+                                controller.foregroundApp(controller.activeApp!),
+                      child: const Text('Reapply'),
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(height: 12),
+              if (controller.presets.isNotEmpty) ...[
+                Text(
+                  'Global presets (${controller.presets.length})',
+                  style: Theme.of(context).textTheme.titleMedium,
+                ),
+                const SizedBox(height: 8),
+                for (final entry in controller.presets.entries) ...[
+                  _PresetTile(
+                    name: entry.key,
+                    data: AppProfileData.fromJson(
+                      (entry.value as Map<String, dynamic>?) ?? const {},
+                    ),
+                    busy: controller.busy,
+                    onApply: () => controller.applyPreset(entry.key),
+                    onDelete: () => controller.deletePreset(entry.key),
                   ),
-                  TextButton(
-                    onPressed: controller.busy || controller.activeApp == null
+                  const SizedBox(height: 10),
+                ],
+                Align(
+                  alignment: Alignment.centerRight,
+                  child: TextButton.icon(
+                    onPressed: controller.busy
                         ? null
-                        : () => controller.foregroundApp(controller.activeApp!),
-                    child: const Text('Reapply'),
+                        : controller.releasePresetControls,
+                    icon: const Icon(Icons.restore),
+                    label: const Text('Release preset controls'),
+                  ),
+                ),
+                const SizedBox(height: 12),
+              ],
+              Row(
+                children: [
+                  Text(
+                    'Profiles (${entries.length})',
+                    style: Theme.of(context).textTheme.titleMedium,
+                  ),
+                  const Spacer(),
+                  TextButton.icon(
+                    onPressed: controller.busy || !controller.connected
+                        ? null
+                        : () => _openImport(context, controller),
+                    icon: const Icon(Icons.file_download_outlined),
+                    label: const Text('Import'),
+                  ),
+                  const SizedBox(width: 8),
+                  FilledButton.icon(
+                    onPressed: controller.busy
+                        ? null
+                        : () => _openEditor(context, controller, null),
+                    icon: const Icon(Icons.add),
+                    label: const Text('Add'),
                   ),
                 ],
               ),
-            ),
-            const SizedBox(height: 12),
-            if (controller.presets.isNotEmpty) ...[
-              Text(
-                'Global presets (${controller.presets.length})',
-                style: Theme.of(context).textTheme.titleMedium,
-              ),
-              const SizedBox(height: 8),
-              for (final entry in controller.presets.entries) ...[
-                _PresetTile(
-                  name: entry.key,
-                  data: AppProfileData.fromJson(
-                    (entry.value as Map<String, dynamic>?) ?? const {},
+              if (controller.profiles.isNotEmpty ||
+                  controller.presets.isNotEmpty)
+                Align(
+                  alignment: Alignment.centerRight,
+                  child: TextButton.icon(
+                    onPressed: controller.busy || !controller.connected
+                        ? null
+                        : () => _openExport(context, controller),
+                    icon: const Icon(Icons.file_upload_outlined),
+                    label: const Text('Export JSON'),
                   ),
-                  busy: controller.busy,
-                  onApply: () => controller.applyPreset(entry.key),
-                  onDelete: () => controller.deletePreset(entry.key),
                 ),
-                const SizedBox(height: 10),
-              ],
-              Align(
-                alignment: Alignment.centerRight,
-                child: TextButton.icon(
-                  onPressed: controller.busy
-                      ? null
-                      : controller.releasePresetControls,
-                  icon: const Icon(Icons.restore),
-                  label: const Text('Release preset controls'),
-                ),
-              ),
               const SizedBox(height: 12),
-            ],
-            Row(
-              children: [
-                Text(
-                  'Profiles (${entries.length})',
-                  style: Theme.of(context).textTheme.titleMedium,
-                ),
-                const Spacer(),
-                TextButton.icon(
-                  onPressed: controller.busy || !controller.connected
-                      ? null
-                      : () => _openImport(context, controller),
-                  icon: const Icon(Icons.file_download_outlined),
-                  label: const Text('Import'),
-                ),
-                const SizedBox(width: 8),
-                FilledButton.icon(
-                  onPressed: controller.busy
-                      ? null
-                      : () => _openEditor(context, controller, null),
-                  icon: const Icon(Icons.add),
-                  label: const Text('Add'),
-                ),
-              ],
-            ),
-            if (controller.profiles.isNotEmpty || controller.presets.isNotEmpty)
-              Align(
-                alignment: Alignment.centerRight,
-                child: TextButton.icon(
-                  onPressed: controller.busy || !controller.connected
-                      ? null
-                      : () => _openExport(context, controller),
-                  icon: const Icon(Icons.file_upload_outlined),
-                  label: const Text('Export JSON'),
-                ),
-              ),
-            const SizedBox(height: 12),
-            if (entries.isEmpty)
-              const SurfaceCard(
-                title: 'No profiles yet',
-                subtitle: 'Add one to customise controls for a specific app',
-                child: SizedBox(height: 20),
-              )
-            else
-              for (final entry in entries) ...[
-                _ProfileTile(
-                  package: entry.key,
-                  data: AppProfileData.fromJson(
-                    (entry.value as Map<String, dynamic>?) ?? const {},
-                  ),
-                  active: controller.activeApp == entry.key,
-                  busy: controller.busy,
-                  onToggle: (enabled) => controller.saveProfile(
-                    entry.key,
-                    AppProfileData.fromJson(
+              if (entries.isEmpty)
+                const SurfaceCard(
+                  title: 'No profiles yet',
+                  subtitle: 'Add one to customise controls for a specific app',
+                  child: SizedBox(height: 20),
+                )
+              else
+                for (final entry in entries) ...[
+                  _ProfileTile(
+                    package: entry.key,
+                    data: AppProfileData.fromJson(
                       (entry.value as Map<String, dynamic>?) ?? const {},
-                    ).copyWithEnabled(enabled),
+                    ),
+                    active: controller.activeApp == entry.key,
+                    busy: controller.busy,
+                    onToggle: (enabled) => controller.saveProfile(
+                      entry.key,
+                      AppProfileData.fromJson(
+                        (entry.value as Map<String, dynamic>?) ?? const {},
+                      ).copyWithEnabled(enabled),
+                    ),
+                    onEdit: () => _openEditor(context, controller, entry.key),
+                    onApply: () => controller.foregroundApp(entry.key),
+                    onDelete: () => controller.clearProfile(entry.key),
                   ),
-                  onEdit: () => _openEditor(context, controller, entry.key),
-                  onApply: () => controller.foregroundApp(entry.key),
-                  onDelete: () => controller.clearProfile(entry.key),
-                ),
-                const SizedBox(height: 10),
-              ],
-          ],
+                  const SizedBox(height: 10),
+                ],
+            ];
+          },
         );
       },
     );
@@ -268,7 +270,10 @@ class _PresetTile extends StatelessWidget {
           IconButton(
             tooltip: 'Remove preset',
             onPressed: busy ? null : onDelete,
-            icon: const Icon(Icons.delete_outline, color: DashColors.danger),
+            icon: Icon(
+              Icons.delete_outline,
+              color: DashPalette.of(context).danger,
+            ),
           ),
         ],
       ),
@@ -307,20 +312,10 @@ class _ProfileTile extends StatelessWidget {
       child: Row(
         children: [
           if (active)
-            Container(
-              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-              decoration: BoxDecoration(
-                color: DashColors.accent.withValues(alpha: 0.14),
-                borderRadius: BorderRadius.circular(8),
-              ),
-              child: const Text(
-                'ACTIVE',
-                style: TextStyle(
-                  fontSize: 10,
-                  fontWeight: FontWeight.w700,
-                  color: DashColors.accent,
-                ),
-              ),
+            StatusPill(
+              label: 'ACTIVE',
+              icon: Icons.play_arrow_outlined,
+              color: DashPalette.of(context).accent,
             ),
           const Spacer(),
           if (!active)
@@ -337,7 +332,10 @@ class _ProfileTile extends StatelessWidget {
           IconButton(
             tooltip: 'Remove profile',
             onPressed: busy ? null : onDelete,
-            icon: const Icon(Icons.delete_outline, color: DashColors.danger),
+            icon: Icon(
+              Icons.delete_outline,
+              color: DashPalette.of(context).danger,
+            ),
           ),
         ],
       ),
@@ -655,8 +653,9 @@ class _ProfileEditorState extends State<_ProfileEditor> {
         ? const ['none', 'mq-deadline', 'kyber', 'bfq']
         : widget.controller.ufsChoices;
 
+    final palette = DashPalette.of(context);
     return AlertDialog(
-      backgroundColor: DashColors.surface,
+      backgroundColor: palette.surface,
       title: Text(
         widget.initialPackage == null
             ? 'New per-app profile'
@@ -695,7 +694,7 @@ class _ProfileEditorState extends State<_ProfileEditor> {
                 value: _enabled,
                 onChanged: (value) => setState(() => _enabled = value),
               ),
-              const Divider(color: DashColors.line),
+              Divider(color: palette.line),
               _ToggleSlider(
                 title: 'GPU profile',
                 enabled: _useGpu,
@@ -742,7 +741,7 @@ class _ProfileEditorState extends State<_ProfileEditor> {
                       ),
                   ],
                 ),
-              const Divider(color: DashColors.line),
+              Divider(color: palette.line),
               for (final policy in widget.controller.cpuPolicies)
                 ..._cpuClusterControls(policy),
               SwitchListTile(
@@ -796,7 +795,7 @@ class _ProfileEditorState extends State<_ProfileEditor> {
                       ),
                   ],
                 ),
-              const Divider(color: DashColors.line),
+              Divider(color: palette.line),
               _ToggleSlider(
                 title: 'Brightness',
                 enabled: _useBrightness,
@@ -819,7 +818,7 @@ class _ProfileEditorState extends State<_ProfileEditor> {
                 onChanged: (value) =>
                     setState(() => _swappiness = value.toInt()),
               ),
-              const Divider(color: DashColors.line),
+              Divider(color: palette.line),
               SwitchListTile(
                 contentPadding: EdgeInsets.zero,
                 title: const Text('Fast-charge limit'),
@@ -886,7 +885,7 @@ class _ProfileEditorState extends State<_ProfileEditor> {
                     ],
                   ),
               ],
-              const Divider(color: DashColors.line),
+              Divider(color: palette.line),
               SwitchListTile(
                 contentPadding: EdgeInsets.zero,
                 title: const Text('Touch report rate'),
@@ -1103,17 +1102,17 @@ Future<void> _openExport(
   await showDialog<void>(
     context: context,
     builder: (context) => AlertDialog(
-      backgroundColor: DashColors.surface,
+      backgroundColor: DashPalette.of(context).surface,
       title: const Text('Export profiles'),
       content: SizedBox(
         width: 520,
         child: SingleChildScrollView(
           child: SelectableText(
             document,
-            style: const TextStyle(
+            style: TextStyle(
               fontFamily: 'monospace',
               fontSize: 12,
-              color: DashColors.text,
+              color: DashPalette.of(context).text,
             ),
           ),
         ),
@@ -1182,7 +1181,7 @@ class _ImportDialogState extends State<_ImportDialog> {
   @override
   Widget build(BuildContext context) {
     return AlertDialog(
-      backgroundColor: DashColors.surface,
+      backgroundColor: DashPalette.of(context).surface,
       title: const Text('Import profiles'),
       content: SizedBox(
         width: 520,
@@ -1254,7 +1253,7 @@ class _PresetNameDialogState extends State<_PresetNameDialog> {
   @override
   Widget build(BuildContext context) {
     return AlertDialog(
-      backgroundColor: DashColors.surface,
+      backgroundColor: DashPalette.of(context).surface,
       title: const Text('Preset name'),
       content: Column(
         mainAxisSize: MainAxisSize.min,

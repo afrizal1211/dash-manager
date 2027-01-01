@@ -1,8 +1,8 @@
-/// Dash Manager: native hardware control for Xiaomi Dash (MT6991).
-///
-/// The app never runs as root. It talks to the privileged daemon over an
-/// authenticated abstract Unix socket; the daemon is the only writer of
-/// kernel and vendor nodes.
+// Dash Manager: native hardware control for Xiaomi Dash (MT6991).
+//
+// The app never runs as root. It talks to the privileged daemon over an
+// authenticated abstract Unix socket; the daemon is the only writer of
+// kernel and vendor nodes.
 library;
 
 import 'dart:async';
@@ -32,14 +32,15 @@ class DashManagerApp extends StatefulWidget {
 
 class _DashManagerAppState extends State<DashManagerApp> {
   int _index = 0;
+  bool _dark = true;
   StreamSubscription<dynamic>? _foreground;
 
-  static const _titles = [
-    'Overview',
-    'Performance',
-    'System',
-    'Power',
-    'Per-App',
+  static const _destinations = <(String, IconData, IconData)>[
+    ('Overview', Icons.dashboard_outlined, Icons.dashboard),
+    ('Performance', Icons.speed_outlined, Icons.speed),
+    ('System', Icons.tune_outlined, Icons.tune),
+    ('Power', Icons.bolt_outlined, Icons.bolt),
+    ('Per-App', Icons.apps_outlined, Icons.apps),
   ];
 
   @override
@@ -66,56 +67,59 @@ class _DashManagerAppState extends State<DashManagerApp> {
   Widget build(BuildContext context) {
     return DashScope(
       controller: widget.controller,
-      child: Scaffold(
-        appBar: AppBar(
-          title: const Text('Dash Manager'),
-          actions: [
-            Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 12),
-              child: Center(
-                child: Text(
-                  _titles[_index],
-                  style: const TextStyle(color: DashColors.muted, fontSize: 12),
+      child: Theme(
+        data: dashTheme(brightness: _dark ? Brightness.dark : Brightness.light),
+        child: Builder(
+          builder: (context) {
+            final palette = DashPalette.of(context);
+            return Scaffold(
+              appBar: AppBar(
+                leading: Padding(
+                  padding: const EdgeInsets.only(left: 16),
+                  child: Icon(Icons.memory, color: palette.accent),
                 ),
+                leadingWidth: 44,
+                title: const Text('Dash Manager'),
+                actions: [
+                  IconButton(
+                    tooltip: _dark
+                        ? 'Switch to light theme'
+                        : 'Switch to dark theme',
+                    onPressed: () => setState(() => _dark = !_dark),
+                    icon: Icon(
+                      _dark
+                          ? Icons.light_mode_outlined
+                          : Icons.dark_mode_outlined,
+                    ),
+                  ),
+                  const SizedBox(width: 6),
+                ],
               ),
-            ),
-          ],
-        ),
-        body: IndexedStack(
-          index: _index,
-          children: const [
-            OverviewScreen(),
-            PerformanceScreen(),
-            SystemScreen(),
-            PowerScreen(),
-            PerAppScreen(),
-          ],
-        ),
-        bottomNavigationBar: NavigationBar(
-          selectedIndex: _index,
-          onDestinationSelected: (index) => setState(() => _index = index),
-          destinations: const [
-            NavigationDestination(
-              icon: Icon(Icons.dashboard_outlined),
-              label: 'Overview',
-            ),
-            NavigationDestination(
-              icon: Icon(Icons.speed_outlined),
-              label: 'Performance',
-            ),
-            NavigationDestination(
-              icon: Icon(Icons.tune_outlined),
-              label: 'System',
-            ),
-            NavigationDestination(
-              icon: Icon(Icons.bolt_outlined),
-              label: 'Power',
-            ),
-            NavigationDestination(
-              icon: Icon(Icons.apps_outlined),
-              label: 'Per-App',
-            ),
-          ],
+              body: IndexedStack(
+                index: _index,
+                children: const [
+                  OverviewScreen(),
+                  PerformanceScreen(),
+                  SystemScreen(),
+                  PowerScreen(),
+                  PerAppScreen(),
+                ],
+              ),
+              bottomNavigationBar: NavigationBar(
+                selectedIndex: _index,
+                onDestinationSelected: (index) =>
+                    setState(() => _index = index),
+                destinations: [
+                  for (final (label, icon, selectedIcon) in _destinations)
+                    NavigationDestination(
+                      icon: Icon(icon),
+                      selectedIcon: Icon(selectedIcon),
+                      label: label,
+                    ),
+                ],
+              ),
+            );
+          },
         ),
       ),
     );
@@ -129,6 +133,8 @@ void main() {
     MaterialApp(
       title: 'Dash Manager',
       theme: dashTheme(),
+      darkTheme: dashTheme(),
+      themeMode: ThemeMode.dark,
       home: DashManagerApp(controller: controller),
     ),
   );

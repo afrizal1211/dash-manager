@@ -137,6 +137,7 @@ mod tests {
 
     #[test]
     fn the_guard_file_round_trips_and_zero_removes_it() {
+        let _guard = crate::store::test_lock();
         let dir = std::env::temp_dir().join(format!("dash-guard-{}", std::process::id()));
         let path = dir.join(GUARD_FILE);
         assert_eq!(remembered_at(&path), 0);

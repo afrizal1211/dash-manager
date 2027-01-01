@@ -1,4 +1,4 @@
-/// Touch report rate.
+// Touch report rate.
 library;
 
 import 'package:flutter/material.dart';
@@ -25,7 +25,7 @@ class TouchScreen extends StatelessWidget {
         final resampled = detail['resampled'] == true;
         final boost = detail['boost'];
         return ListView(
-          padding: const EdgeInsets.all(16),
+          padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
           children: [
             if (controller.error != null) ...[
               ErrorBanner(message: controller.error!),
@@ -34,18 +34,19 @@ class TouchScreen extends StatelessWidget {
             SurfaceCard(
               title: 'Report rate',
               subtitle: 'Panel natively reports at 120 or 240 Hz',
+              leading: const Icon(Icons.touch_app_outlined),
               trailing: OwnedBadge(owned: controller.owns('touch')),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
                   Wrap(
                     spacing: 8,
+                    runSpacing: 8,
                     children: [
                       for (final hz in rates)
                         ChoiceChip(
                           label: Text(touchRateLabel(hz)),
                           selected: live == hz,
-                          disabledColor: DashColors.surfaceHigh,
                           onSelected: controller.busy
                               ? null
                               : (_) => controller.setTouchRate(hz),
@@ -74,9 +75,8 @@ class TouchScreen extends StatelessWidget {
             SurfaceCard(
               title: 'Touch state',
               subtitle: 'Read from kernel nodes',
-              child: Wrap(
-                spacing: 12,
-                runSpacing: 12,
+              leading: const Icon(Icons.sensors_outlined),
+              child: MetricGrid(
                 children: [
                   MetricTile(
                     label: 'Boost',

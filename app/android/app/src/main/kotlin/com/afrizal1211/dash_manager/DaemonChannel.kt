@@ -15,11 +15,18 @@ import java.io.InputStreamReader
 object DaemonChannel {
     private const val SOCKET = "dash-manager-dashd"
 
+    /**
+     * How long a daemon answer may take. A daemon that hangs must not freeze
+     * the caller (or the main thread's result) forever.
+     */
+    const val TIMEOUT_MS = 5000
+
     /** Send [line] and return the daemon's answer, or an ERR line. */
     fun exchange(line: String): String {
         val socket = LocalSocket()
         return try {
             socket.connect(LocalSocketAddress(SOCKET, LocalSocketAddress.Namespace.ABSTRACT))
+            socket.soTimeout = TIMEOUT_MS
             // Do not close the output stream: closing it closes the socket
             // before the daemon's answer can be read.
             val out = socket.outputStream
