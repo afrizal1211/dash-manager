@@ -566,6 +566,113 @@ void main() {
     controller.dispose();
   });
 
+  for (final entry in <String, Map<String, dynamic>>{
+    'GPU governor': {'gpu_governor': 'retired'},
+    'UFS scheduler': {'ufs_scheduler': 'retired'},
+    'CPU policy0 governor': {
+      'cpu': {
+        '0': {'governor': 'retired'},
+      },
+    },
+  }.entries) {
+    testWidgets('profile rejects unsupported ${entry.key} before any write', (
+      tester,
+    ) async {
+      final sent = <String>[];
+      mockDaemon(
+        sent: sent,
+        profiles: {
+          'com.game': {'enabled': true, ...entry.value},
+        },
+      );
+      final controller = makeController();
+      await pumpApp(tester, controller);
+      await tester.tap(find.text('Per-App'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Edit'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Save & apply'));
+      await tester.pumpAndSettle();
+      expect(
+        find
+            .text('Select a supported ${entry.key} or disable its override')
+            .hitTestable(),
+        findsOneWidget,
+      );
+      await tester.tap(find.text('Save as preset'));
+      await tester.pumpAndSettle();
+      expect(find.byType(AlertDialog), findsNothing);
+      expect(
+        sent.where(
+          (line) =>
+              line.startsWith('SET app.profile ') ||
+              line.startsWith('ACTION preset.save '),
+        ),
+        isEmpty,
+      );
+      expect(tester.takeException(), isNull);
+      final override = find.widgetWithText(
+        SwitchListTile,
+        entry.key == 'UFS scheduler' ? 'UFS I/O scheduler' : entry.key,
+      );
+      await tester.ensureVisible(override);
+      await tester.pumpAndSettle();
+      await tester.tap(override);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Save & apply'));
+      await tester.pumpAndSettle();
+      final write = sent.singleWhere(
+        (line) => line.startsWith('SET app.profile '),
+      );
+      expect(
+        jsonDecode(write.substring('SET app.profile '.length))['profile'],
+        {'enabled': true},
+      );
+      controller.dispose();
+    });
+  }
+
+  testWidgets('profile disables overrides when kernel publishes no choices', (
+    tester,
+  ) async {
+    mockDaemon(
+      override: (line) {
+        if (line == 'GET gpu') {
+          return 'OK ${jsonEncode({..._gpuDetail(), 'governors': []})}';
+        }
+        if (line == 'GET ufs') {
+          return 'OK ${jsonEncode({..._ufs(), 'schedulers': []})}';
+        }
+        if (line == 'GET cpu') {
+          final cpu = _cpu();
+          for (final cluster in (cpu['clusters'] as Map).values) {
+            cluster['governors'] = [];
+          }
+          return 'OK ${jsonEncode(cpu)}';
+        }
+        return '';
+      },
+    );
+    final controller = makeController();
+    await pumpApp(tester, controller);
+    await tester.tap(find.text('Per-App'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Add'));
+    await tester.pumpAndSettle();
+    for (final title in [
+      'GPU governor',
+      'CPU policy0 governor',
+      'CPU policy4 governor',
+      'CPU policy7 governor',
+      'UFS I/O scheduler',
+    ]) {
+      final tile = find.widgetWithText(SwitchListTile, title);
+      expect(tester.widget<SwitchListTile>(tile).onChanged, isNull);
+    }
+    expect(tester.takeException(), isNull);
+    controller.dispose();
+  });
+
   testWidgets('profile page keeps actions visible and cancel writes nothing', (
     tester,
   ) async {

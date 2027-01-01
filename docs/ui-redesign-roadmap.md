@@ -158,3 +158,11 @@ Validation: all 63 Flutter tests and static analysis pass. A 320 logical pixel r
 ![Dedicated profile editor](verification-2027-01-02/profile-editor.jpg)
 
 Remaining M3 work includes capability-safe choices, richer application identity, profile search/sort/duplicate, and preset previews.
+
+### Governor and scheduler capabilities — 2027-01-02
+
+Per-App GPU/CPU governor and UFS scheduler controls now use only choices published by the daemon. Missing choices disable new overrides and show an unavailable explanation. Existing unsupported values remain visible for correction or removal; both profile and preset saves reject those overrides. Validation errors stay beside the persistent actions. Stored CPU policies absent from detected hardware remain preserved.
+
+Validation: all 67 Flutter tests pass, including unavailable-choice controls, rejection before writes, and successful saving after removing each unsupported override. Static analysis and formatting pass. The ARM64 release builds in 19.4 seconds under a 5 GiB memory limit, 4 GiB memory pressure threshold, and 200% CPU quota. Installation on MT6991 succeeds. The live CPU policy0 menu matches all five kernel-published governors: sugov_ext, conservative, powersave, performance, and schedutil. The editor was canceled without saving; rotation remains free.
+
+This completes issue 0002 for governor/scheduler choices. Frequency fallback handling, other capability-dependent controls, richer application identity, profile search/sort/duplicate, and preset previews remain pending. Full M3 and M7 acceptance are not complete.

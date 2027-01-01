@@ -478,12 +478,22 @@ class _ProfileEditorState extends State<_ProfileEditor> {
     _gpuMinHz = data.gpuRange?.first ?? gpuSteps.first;
     _gpuMaxHz = data.gpuRange?.last ?? gpuSteps.last;
     _useGpuGovernor = data.gpuGovernor != null;
-    _gpuGovernor = data.gpuGovernor ?? 'performance';
+    final gpuGovernors = widget.controller.gpuGovernors;
+    _gpuGovernor =
+        data.gpuGovernor ??
+        (gpuGovernors.contains('performance')
+            ? 'performance'
+            : gpuGovernors.firstOrNull ?? '');
     for (final policy in widget.controller.cpuPolicies) {
       final cluster = data.cpu[policy.toString()];
       final steps = _cpuSteps(policy);
       _useCpuGovernor[policy] = cluster?.governor != null;
-      _cpuGovernor[policy] = cluster?.governor ?? 'performance';
+      final governors = _cpuGovernors(policy);
+      _cpuGovernor[policy] =
+          cluster?.governor ??
+          (governors.contains('performance')
+              ? 'performance'
+              : governors.firstOrNull ?? '');
       _useCpuRange[policy] = cluster?.range != null;
       _cpuMinKHz[policy] = cluster?.range?.first ?? steps.first;
       _cpuMaxKHz[policy] = cluster?.range?.last ?? steps.last;
@@ -491,7 +501,10 @@ class _ProfileEditorState extends State<_ProfileEditor> {
     _useCpuOnline = data.cpuOnline != null;
     _cpuOnline = data.cpuOnline ?? const [1, 2, 3, 4, 5, 6, 7];
     _useUfsScheduler = data.ufsScheduler != null;
-    _ufsScheduler = data.ufsScheduler ?? 'none';
+    final schedulers = widget.controller.ufsChoices;
+    _ufsScheduler =
+        data.ufsScheduler ??
+        (schedulers.contains('none') ? 'none' : schedulers.firstOrNull ?? '');
     _useBrightness = data.brightness != null;
     _brightness = data.brightness ?? 128;
     _useSwappiness = data.swappiness != null;
@@ -551,27 +564,40 @@ class _ProfileEditorState extends State<_ProfileEditor> {
     return [floor, ceiling];
   }
 
+  List<String> _cpuGovernors(int policy) =>
+      (widget.controller.cluster(policy)['governors'] as List?)
+          ?.map((value) => value.toString())
+          .toList() ??
+      const [];
+
   /// The governor and range editor for one CPU cluster.
   List<Widget> _cpuClusterControls(int policy) {
-    final governors =
-        (widget.controller.cluster(policy)['governors'] as List?)
-            ?.map((value) => value.toString())
-            .toList() ??
-        const ['sugov_ext', 'performance', 'powersave'];
+    final governors = _cpuGovernors(policy);
     final steps = _cpuSteps(policy);
-    final governor = _cpuGovernor[policy] ?? 'performance';
+    final governor = _cpuGovernor[policy] ?? '';
     return [
       SwitchListTile(
         contentPadding: EdgeInsets.zero,
         title: Text('CPU policy$policy governor'),
+        subtitle: governors.isEmpty
+            ? const Text('Governor choices unavailable from kernel')
+            : _useCpuGovernor[policy] == true && !governors.contains(governor)
+            ? Text('Saved governor unavailable: $governor')
+            : null,
         value: _useCpuGovernor[policy] ?? false,
-        onChanged: (value) => setState(() => _useCpuGovernor[policy] = value),
+        onChanged: governors.isEmpty && _useCpuGovernor[policy] != true
+            ? null
+            : (value) => setState(() {
+                _useCpuGovernor[policy] = value;
+                if (value && !governors.contains(governor)) {
+                  _cpuGovernor[policy] = governors.first;
+                }
+              }),
       ),
-      if (_useCpuGovernor[policy] == true)
+      if (_useCpuGovernor[policy] == true && governors.isNotEmpty)
         DropdownButtonFormField<String>(
-          initialValue: governors.contains(governor)
-              ? governor
-              : governors.first,
+          initialValue: governors.contains(governor) ? governor : null,
+          hint: const Text('Choose supported governor'),
           items: [
             for (final value in governors)
               DropdownMenuItem(value: value, child: Text(value)),
@@ -659,6 +685,28 @@ class _ProfileEditorState extends State<_ProfileEditor> {
     chargeLimit: _useChargeLimit ? _chargeLimit : null,
   );
 
+  bool _validateChoices() {
+    String? error;
+    if (_useGpuGovernor &&
+        !widget.controller.gpuGovernors.contains(_gpuGovernor)) {
+      error = 'Select a supported GPU governor or disable its override';
+    } else if (_useUfsScheduler &&
+        !widget.controller.ufsChoices.contains(_ufsScheduler)) {
+      error = 'Select a supported UFS scheduler or disable its override';
+    } else {
+      for (final policy in widget.controller.cpuPolicies) {
+        if (_useCpuGovernor[policy] == true &&
+            !_cpuGovernors(policy).contains(_cpuGovernor[policy])) {
+          error =
+              'Select a supported CPU policy$policy governor or disable its override';
+          break;
+        }
+      }
+    }
+    setState(() => _validation = error);
+    return error == null;
+  }
+
   Future<void> _save() async {
     final name = _package.text.trim();
     if (name.isEmpty || name.contains(RegExp(r'\s'))) {
@@ -671,6 +719,7 @@ class _ProfileEditorState extends State<_ProfileEditor> {
       );
       return;
     }
+    if (!_validateChoices()) return;
     final ok = await widget.controller.saveProfile(name, _profile());
     if (!mounted) return;
     if (ok) {
@@ -681,6 +730,7 @@ class _ProfileEditorState extends State<_ProfileEditor> {
   }
 
   Future<void> _saveAsPreset() async {
+    if (!_validateChoices()) return;
     final name = await showDialog<String>(
       context: context,
       builder: (context) => const _PresetNameDialog(),
@@ -695,12 +745,8 @@ class _ProfileEditorState extends State<_ProfileEditor> {
 
   @override
   Widget build(BuildContext context) {
-    final gpuGovernors = widget.controller.gpuGovernors.isEmpty
-        ? const ['simple_ondemand', 'performance', 'powersave']
-        : widget.controller.gpuGovernors;
-    final ufsSchedulers = widget.controller.ufsChoices.isEmpty
-        ? const ['none', 'mq-deadline', 'kyber', 'bfq']
-        : widget.controller.ufsChoices;
+    final gpuGovernors = widget.controller.gpuGovernors;
+    final ufsSchedulers = widget.controller.ufsChoices;
 
     final palette = DashPalette.of(context);
     return Scaffold(
@@ -802,9 +848,24 @@ class _ProfileEditorState extends State<_ProfileEditor> {
                       SwitchListTile(
                         contentPadding: EdgeInsets.zero,
                         title: const Text('GPU governor'),
+                        subtitle: gpuGovernors.isEmpty
+                            ? const Text(
+                                'Governor choices unavailable from kernel',
+                              )
+                            : _useGpuGovernor &&
+                                  !gpuGovernors.contains(_gpuGovernor)
+                            ? Text('Saved governor unavailable: $_gpuGovernor')
+                            : null,
                         value: _useGpuGovernor,
-                        onChanged: (value) =>
-                            setState(() => _useGpuGovernor = value),
+                        onChanged: gpuGovernors.isEmpty && !_useGpuGovernor
+                            ? null
+                            : (value) => setState(() {
+                                _useGpuGovernor = value;
+                                if (value &&
+                                    !gpuGovernors.contains(_gpuGovernor)) {
+                                  _gpuGovernor = gpuGovernors.first;
+                                }
+                              }),
                       ),
                       if (_useGpuGovernor)
                         Wrap(
@@ -869,9 +930,26 @@ class _ProfileEditorState extends State<_ProfileEditor> {
                       SwitchListTile(
                         contentPadding: EdgeInsets.zero,
                         title: const Text('UFS I/O scheduler'),
+                        subtitle: ufsSchedulers.isEmpty
+                            ? const Text(
+                                'Scheduler choices unavailable from kernel',
+                              )
+                            : _useUfsScheduler &&
+                                  !ufsSchedulers.contains(_ufsScheduler)
+                            ? Text(
+                                'Saved scheduler unavailable: $_ufsScheduler',
+                              )
+                            : null,
                         value: _useUfsScheduler,
-                        onChanged: (value) =>
-                            setState(() => _useUfsScheduler = value),
+                        onChanged: ufsSchedulers.isEmpty && !_useUfsScheduler
+                            ? null
+                            : (value) => setState(() {
+                                _useUfsScheduler = value;
+                                if (value &&
+                                    !ufsSchedulers.contains(_ufsScheduler)) {
+                                  _ufsScheduler = ufsSchedulers.first;
+                                }
+                              }),
                       ),
                       if (_useUfsScheduler)
                         Wrap(
@@ -1183,10 +1261,6 @@ class _ProfileEditorState extends State<_ProfileEditor> {
                         ),
                     ],
                   ),
-                  if (_validation != null) ...[
-                    const SizedBox(height: 12),
-                    ErrorBanner(message: _validation!),
-                  ],
                 ],
               ),
             ),
@@ -1197,23 +1271,33 @@ class _ProfileEditorState extends State<_ProfileEditor> {
         top: false,
         child: Padding(
           padding: const EdgeInsets.fromLTRB(16, 8, 16, 12),
-          child: OverflowBar(
-            spacing: 8,
-            overflowSpacing: 8,
-            alignment: MainAxisAlignment.end,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              if (!widget.controller.busy && widget.controller.connected)
-                TextButton(
-                  onPressed: () => _saveAsPreset(),
-                  child: const Text('Save as preset'),
-                ),
-              TextButton(
-                onPressed: () => Navigator.pop(context, false),
-                child: const Text('Cancel'),
-              ),
-              FilledButton(
-                onPressed: widget.controller.busy ? null : _save,
-                child: const Text('Save & apply'),
+              if (_validation != null) ...[
+                ErrorBanner(message: _validation!),
+                const SizedBox(height: 8),
+              ],
+              OverflowBar(
+                spacing: 8,
+                overflowSpacing: 8,
+                alignment: MainAxisAlignment.end,
+                children: [
+                  if (!widget.controller.busy && widget.controller.connected)
+                    TextButton(
+                      onPressed: () => _saveAsPreset(),
+                      child: const Text('Save as preset'),
+                    ),
+                  TextButton(
+                    onPressed: () => Navigator.pop(context, false),
+                    child: const Text('Cancel'),
+                  ),
+                  FilledButton(
+                    onPressed: widget.controller.busy ? null : _save,
+                    child: const Text('Save & apply'),
+                  ),
+                ],
               ),
             ],
           ),

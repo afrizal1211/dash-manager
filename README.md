@@ -85,6 +85,7 @@ remain saved. Dynamic color uses the Android system accents where supported and
 falls back to the fixed palette elsewhere. Density and reduced motion also persist.
 
 Per-App editing now uses a dedicated page with expandable sections and persistent save actions. See the [editor verification](docs/ui-redesign-roadmap.md#dedicated-per-app-editor--2027-01-02).
+Governor and UFS scheduler overrides use kernel-published choices. Unsupported saved values must be corrected or disabled before saving a profile or preset.
 
 The UI redesign is in progress. See the [implementation milestones](docs/ui-redesign-roadmap.md)
 and [repository audit](docs/ui-redesign-m1-2027-01-02.md) for scope and verification gates.
