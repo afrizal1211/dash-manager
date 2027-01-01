@@ -502,7 +502,23 @@ void main() {
     mockDaemon(
       sent: sent,
       profiles: {
-        'com.game': {'enabled': true, 'gpu': 2, 'swappiness': 60},
+        'com.game': {
+          'enabled': true,
+          'gpu': 2,
+          'swappiness': 60,
+          'display_expert': {
+            'gamut': 1,
+            'channels': [255, 240, 230],
+          },
+          'resolution': {'width': 1080, 'height': 2340, 'density': 420},
+          'zram': {'size_mb': 4096, 'algorithm': 'lz4'},
+          'cpu': {
+            '99': {
+              'governor': 'powersave',
+              'range': [300000, 900000],
+            },
+          },
+        },
       },
     );
     final controller = makeController();
@@ -530,6 +546,23 @@ void main() {
     expect(payload['package'], 'com.game');
     expect((payload['profile'] as Map<String, dynamic>)['gpu'], 2);
     expect((payload['profile'] as Map<String, dynamic>)['swappiness'], 60);
+    expect((payload['profile'] as Map<String, dynamic>)['display_expert'], {
+      'gamut': 1,
+      'channels': [255, 240, 230],
+    });
+    expect((payload['profile'] as Map<String, dynamic>)['resolution'], {
+      'width': 1080,
+      'height': 2340,
+      'density': 420,
+    });
+    expect((payload['profile'] as Map<String, dynamic>)['zram'], {
+      'size_mb': 4096,
+      'algorithm': 'lz4',
+    });
+    expect((payload['profile'] as Map<String, dynamic>)['cpu']['99'], {
+      'governor': 'powersave',
+      'range': [300000, 900000],
+    });
     controller.dispose();
   });
 

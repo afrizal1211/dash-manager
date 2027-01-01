@@ -144,3 +144,7 @@ Rotation is returned to free afterward.
 Overview now displays eight live hardware metrics and moves detected CPU clusters above device tools. Missing readings remain unavailable. Telemetry requests share pending work, clear failed snapshots, and stop reading on hidden or background routes.
 
 Validation: 62 Flutter tests pass; Flutter analysis passes; ARM64 release builds in 20.6 seconds under a 5 GiB memory limit and 200% CPU quota. The APK installs successfully on the connected MT6991 device. UI hierarchy confirms live CPU/GPU/RAM/battery/thermal/load readings and detected CPU clusters. Broader visual, landscape, and battery-overhead verification remains part of M7.
+
+### Per-App preservation regression — 2027-01-02
+
+The existing profile editor now retains display calibration, resolution, ZRAM, and stored CPU policies that are absent from detected hardware. Previously, saving an existing profile silently removed these settings. The regression test reproduces the loss before the fix and verifies the serialized save payload after the fix. All 62 Flutter tests and static analysis pass. The dedicated editor redesign remains pending.

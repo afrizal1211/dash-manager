@@ -616,6 +616,11 @@ class _ProfileEditorState extends State<_ProfileEditor> {
     gpuRange: _useGpuRange ? [_gpuMinHz, _gpuMaxHz] : null,
     gpuGovernor: _useGpuGovernor ? _gpuGovernor : null,
     cpu: {
+      for (final entry in widget.initial.cpu.entries)
+        if (!widget.controller.cpuPolicies.any(
+          (policy) => '$policy' == entry.key,
+        ))
+          entry.key: entry.value,
       for (final policy in widget.controller.cpuPolicies)
         if (_useCpuGovernor[policy] == true || _useCpuRange[policy] == true)
           '$policy': CpuClusterData(
@@ -642,6 +647,9 @@ class _ProfileEditorState extends State<_ProfileEditor> {
     silky: _useSilky ? _silky : null,
     video: _useVideo ? _video : null,
     dolby: _useDolby ? _dolby : null,
+    displayExpert: widget.initial.displayExpert,
+    resolution: widget.initial.resolution,
+    zram: widget.initial.zram,
     memoryDvfs: _useMemoryDvfs
         ? [_memoryMin * 1_000_000, _memoryMax * 1_000_000]
         : null,
