@@ -965,7 +965,24 @@ class DashController extends ChangeNotifier {
   /// Release every control a preset applied.
   Future<bool> releasePresetControls() => _send('ACTION', 'preset.release');
 
-  /// Import a profiles/presets document (JSON or `base64:`).
-  Future<bool> importProfiles(String document) =>
-      _send('SET', 'app.profiles.import $document');
+  /// Import JSON or base64 as one line, including pretty-printed exports.
+  Future<bool> importProfiles(String document) async {
+    try {
+      var raw = document.trim();
+      if (!raw.startsWith('{')) {
+        final encoded = raw.startsWith('base64:') ? raw.substring(7) : raw;
+        raw = utf8.decode(base64Decode(encoded.replaceAll(RegExp(r'\s'), '')));
+      }
+      final decoded = jsonDecode(raw);
+      if (decoded is! Map || decoded['profiles'] is! Map) {
+        throw const FormatException('A profiles object is required');
+      }
+      final encoded = base64Encode(utf8.encode(jsonEncode(decoded)));
+      return await _send('SET', 'app.profiles.import base64:$encoded');
+    } on FormatException catch (failure) {
+      error = 'Invalid profiles document: ${failure.message}';
+      notifyListeners();
+      return false;
+    }
+  }
 }

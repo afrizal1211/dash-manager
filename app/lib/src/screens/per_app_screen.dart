@@ -578,8 +578,8 @@ class _ProfileEditorState extends State<_ProfileEditor> {
     _gpu = data.gpu ?? 2;
     final gpuSteps = _gpuSteps();
     _useGpuRange = data.gpuRange != null;
-    _gpuMinHz = data.gpuRange?.first ?? gpuSteps.first;
-    _gpuMaxHz = data.gpuRange?.last ?? gpuSteps.last;
+    _gpuMinHz = data.gpuRange?.first ?? gpuSteps.firstOrNull ?? 0;
+    _gpuMaxHz = data.gpuRange?.last ?? gpuSteps.lastOrNull ?? 0;
     _useGpuGovernor = data.gpuGovernor != null;
     final gpuGovernors = widget.controller.gpuGovernors;
     _gpuGovernor =
@@ -598,8 +598,8 @@ class _ProfileEditorState extends State<_ProfileEditor> {
               ? 'performance'
               : governors.firstOrNull ?? '');
       _useCpuRange[policy] = cluster?.range != null;
-      _cpuMinKHz[policy] = cluster?.range?.first ?? steps.first;
-      _cpuMaxKHz[policy] = cluster?.range?.last ?? steps.last;
+      _cpuMinKHz[policy] = cluster?.range?.first ?? steps.firstOrNull ?? 0;
+      _cpuMaxKHz[policy] = cluster?.range?.last ?? steps.lastOrNull ?? 0;
     }
     _useCpuOnline = data.cpuOnline != null;
     _cpuOnline = data.cpuOnline ?? const [1, 2, 3, 4, 5, 6, 7];
@@ -648,24 +648,12 @@ class _ProfileEditorState extends State<_ProfileEditor> {
     super.dispose();
   }
 
-  /// The GPU ladder in ascending hertz, with a safe fallback before the
-  /// daemon has answered.
-  List<int> _gpuSteps() {
-    final published = widget.controller.gpuLadder;
-    if (published.isNotEmpty) return frequencySteps(published);
-    return const [338000000, 1612000000];
-  }
+  /// Only operating points published by the kernel, in ascending hertz.
+  List<int> _gpuSteps() => frequencySteps(widget.controller.gpuLadder);
 
-  /// One CPU cluster's OPP table in ascending kHz, with a safe fallback.
-  List<int> _cpuSteps(int policy) {
-    final published = widget.controller.clusterFrequencies(policy);
-    if (published.isNotEmpty) return frequencySteps(published);
-    final cluster = widget.controller.cluster(policy);
-    final floor = (cluster['minKHz'] as num?)?.toInt() ?? 0;
-    final ceiling = (cluster['maxKHz'] as num?)?.toInt() ?? 0;
-    if (floor <= 0 || ceiling <= floor) return const [100000, 100000];
-    return [floor, ceiling];
-  }
+  /// One CPU cluster's published operating points in ascending kHz.
+  List<int> _cpuSteps(int policy) =>
+      frequencySteps(widget.controller.clusterFrequencies(policy));
 
   List<String> _cpuGovernors(int policy) =>
       (widget.controller.cluster(policy)['governors'] as List?)
@@ -714,12 +702,16 @@ class _ProfileEditorState extends State<_ProfileEditor> {
         subtitle: '${steps.length} kernel steps',
         enabled: _useCpuRange[policy] ?? false,
         stepsHz: steps,
-        minHz: _cpuMinKHz[policy] ?? steps.first,
-        maxHz: _cpuMaxKHz[policy] ?? steps.last,
+        minHz: _cpuMinKHz[policy] ?? steps.firstOrNull ?? 0,
+        maxHz: _cpuMaxKHz[policy] ?? steps.lastOrNull ?? 0,
         unitDivisor: 1000,
-        fallbackFloorHz: steps.first,
-        fallbackCeilingHz: steps.last,
-        onToggle: (value) => setState(() => _useCpuRange[policy] = value),
+        onToggle: (value) => setState(() {
+          _useCpuRange[policy] = value;
+          if (value) {
+            _cpuMinKHz[policy] = steps.first;
+            _cpuMaxKHz[policy] = steps.last;
+          }
+        }),
         onChanged: (min, max) => setState(() {
           _cpuMinKHz[policy] = min;
           _cpuMaxKHz[policy] = max;
@@ -790,7 +782,12 @@ class _ProfileEditorState extends State<_ProfileEditor> {
 
   bool _validateChoices() {
     String? error;
-    if (_useGpuGovernor &&
+    if (_useGpuRange &&
+        (!_gpuSteps().contains(_gpuMinHz) ||
+            !_gpuSteps().contains(_gpuMaxHz) ||
+            _gpuMinHz > _gpuMaxHz)) {
+      error = 'Select a supported GPU range or disable its override';
+    } else if (_useGpuGovernor &&
         !widget.controller.gpuGovernors.contains(_gpuGovernor)) {
       error = 'Select a supported GPU governor or disable its override';
     } else if (_useUfsScheduler &&
@@ -798,6 +795,14 @@ class _ProfileEditorState extends State<_ProfileEditor> {
       error = 'Select a supported UFS scheduler or disable its override';
     } else {
       for (final policy in widget.controller.cpuPolicies) {
+        if (_useCpuRange[policy] == true &&
+            (!_cpuSteps(policy).contains(_cpuMinKHz[policy]) ||
+                !_cpuSteps(policy).contains(_cpuMaxKHz[policy]) ||
+                _cpuMinKHz[policy]! > _cpuMaxKHz[policy]!)) {
+          error =
+              'Select a supported CPU policy$policy range or disable its override';
+          break;
+        }
         if (_useCpuGovernor[policy] == true &&
             !_cpuGovernors(policy).contains(_cpuGovernor[policy])) {
           error =
@@ -957,11 +962,13 @@ class _ProfileEditorState extends State<_ProfileEditor> {
                         stepsHz: _gpuSteps(),
                         minHz: _gpuMinHz,
                         maxHz: _gpuMaxHz,
-                        fallbackFloorHz: _gpuSteps().first,
-                        fallbackCeilingHz: _gpuSteps().last,
                         onToggle: (value) => setState(() {
                           _useGpuRange = value;
-                          if (value) _useGpu = false;
+                          if (value) {
+                            _useGpu = false;
+                            _gpuMinHz = _gpuSteps().first;
+                            _gpuMaxHz = _gpuSteps().last;
+                          }
                         }),
                         onChanged: (min, max) => setState(() {
                           _gpuMinHz = min;
@@ -1505,10 +1512,7 @@ class _ImportDialogState extends State<_ImportDialog> {
       setState(() => _error = 'Paste a JSON document first');
       return;
     }
-    final document = raw.startsWith('{')
-        ? raw
-        : 'base64:${base64Encode(utf8.encode(raw))}';
-    final ok = await widget.controller.importProfiles(document);
+    final ok = await widget.controller.importProfiles(raw);
     if (!mounted) return;
     if (ok) {
       Navigator.pop(context, true);
@@ -1534,6 +1538,8 @@ class _ImportDialogState extends State<_ImportDialog> {
               decoration: const InputDecoration(
                 labelText: 'JSON or base64 document',
                 hintText: '{"profiles":{...},"presets":{...}}',
+                helperText: 'Matching profile and preset names are replaced.',
+                helperMaxLines: 2,
               ),
             ),
             if (_error != null) ...[

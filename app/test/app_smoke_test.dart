@@ -390,6 +390,127 @@ DashController makeController() =>
     DashController(DaemonClient(AndroidDaemonTransport(_daemon)));
 
 void main() {
+  for (final format in ['JSON', 'base64', 'prefixed', 'wrapped']) {
+    testWidgets('profile export imports losslessly as $format', (tester) async {
+      final original = <String, dynamic>{
+        'profiles': {
+          'com.game': {
+            'enabled': false,
+            'gpu_range': [338000000, 988000000],
+            'cpu': {
+              '0': {
+                'governor': 'performance',
+                'range': [339000, 1800000],
+              },
+            },
+            'display_expert': {
+              'gamut': 1,
+              'channels': [200, 210, 220],
+            },
+            'resolution': {'width': 1280, 'height': 2772, 'density': 452},
+            'zram': {'size_mb': 4096, 'algorithm': 'lz4'},
+          },
+        },
+        'presets': {
+          'balanced': {'enabled': true, 'swappiness': 60},
+        },
+      };
+      var stored = original;
+      final sent = <String>[];
+      mockDaemon(
+        sent: sent,
+        override: (line) {
+          if (line == 'GET app.profiles') return 'OK ${jsonEncode(stored)}';
+          const prefix = 'SET app.profiles.import base64:';
+          if (line.startsWith(prefix)) {
+            expect(line, isNot(contains('\n')));
+            stored =
+                jsonDecode(
+                      utf8.decode(base64Decode(line.substring(prefix.length))),
+                    )
+                    as Map<String, dynamic>;
+            return 'OK {"profiles":1,"presets":1}';
+          }
+          return '';
+        },
+      );
+      final controller = makeController();
+      await pumpApp(tester, controller);
+      await tester.tap(find.text('Per-App'));
+      await tester.pumpAndSettle();
+      await tester.scrollUntilVisible(
+        find.byTooltip('Export profiles'),
+        180,
+        scrollable: find.byType(Scrollable).first,
+      );
+      await tester.tap(find.byTooltip('Export profiles'));
+      await tester.pumpAndSettle();
+      final exported = tester
+          .widget<SelectableText>(find.byType(SelectableText))
+          .data!;
+      expect(jsonDecode(exported), original);
+      expect(exported, contains('\n'));
+      await tester.tap(find.text('Close'));
+      await tester.pumpAndSettle();
+      stored = {
+        'profiles': <String, dynamic>{},
+        'presets': <String, dynamic>{},
+      };
+      await controller.refresh();
+      await tester.pumpAndSettle();
+      expect(controller.profiles, isEmpty);
+      final encoded = base64Encode(utf8.encode(exported));
+      final input = switch (format) {
+        'JSON' => exported,
+        'base64' => encoded,
+        'prefixed' => 'base64:$encoded',
+        _ => 'base64:\n${encoded.substring(0, 20)}\n${encoded.substring(20)}',
+      };
+      await tester.tap(find.byTooltip('Import profiles'));
+      await tester.pumpAndSettle();
+      await tester.enterText(
+        find.descendant(
+          of: find.byType(AlertDialog),
+          matching: find.byType(TextField),
+        ),
+        input,
+      );
+      FocusManager.instance.primaryFocus?.unfocus();
+      await tester.pumpAndSettle();
+      await tester.tap(find.widgetWithText(FilledButton, 'Import'));
+      await tester.pumpAndSettle();
+      expect(find.byType(AlertDialog), findsNothing);
+      expect(stored, original);
+      expect(controller.profiles, original['profiles']);
+      expect(controller.presets, original['presets']);
+      expect(
+        sent.where((line) => line.startsWith('SET app.profiles.import ')),
+        hasLength(1),
+      );
+      expect(sent.where((line) => line.startsWith('ACTION ')), isEmpty);
+      expect(tester.takeException(), isNull);
+      controller.dispose();
+    });
+  }
+
+  test('invalid profile documents never reach the daemon', () async {
+    final sent = <String>[];
+    mockDaemon(sent: sent);
+    final controller = makeController();
+    for (final document in [
+      '',
+      '{',
+      'not base64',
+      'base64:e30=',
+      '{"profiles":[]}',
+    ]) {
+      expect(await controller.importProfiles(document), isFalse);
+      expect(controller.error, startsWith('Invalid profiles document:'));
+    }
+    expect(sent, isEmpty);
+    controller.dispose();
+  });
+
   TestWidgetsFlutterBinding.ensureInitialized();
 
   testWidgets('navigation adapts without losing the selected tab', (
@@ -757,6 +878,16 @@ void main() {
   );
 
   for (final entry in <String, Map<String, dynamic>>{
+    'GPU range': {
+      'gpu_range': [338000000, 999000000],
+    },
+    'CPU policy0 range': {
+      'cpu': {
+        '0': {
+          'range': [1800000, 339000],
+        },
+      },
+    },
     'GPU governor': {'gpu_governor': 'retired'},
     'UFS scheduler': {'ufs_scheduler': 'retired'},
     'CPU policy0 governor': {
@@ -834,7 +965,11 @@ void main() {
     mockDaemon(
       override: (line) {
         if (line == 'GET gpu') {
-          return 'OK ${jsonEncode({..._gpuDetail(), 'governors': []})}';
+          return 'OK ${jsonEncode({
+            ..._gpuDetail(),
+            'governors': [],
+            'ladderHz': [0, -1],
+          })}';
         }
         if (line == 'GET ufs') {
           return 'OK ${jsonEncode({..._ufs(), 'schedulers': []})}';
@@ -843,6 +978,7 @@ void main() {
           final cpu = _cpu();
           for (final cluster in (cpu['clusters'] as Map).values) {
             cluster['governors'] = [];
+            cluster['frequencies'] = [];
           }
           return 'OK ${jsonEncode(cpu)}';
         }
@@ -863,9 +999,13 @@ void main() {
     await tester.pumpAndSettle();
     for (final title in [
       'GPU governor',
+      'GPU range',
       'CPU policy0 governor',
+      'CPU policy0 range',
       'CPU policy4 governor',
+      'CPU policy4 range',
       'CPU policy7 governor',
+      'CPU policy7 range',
       'UFS I/O scheduler',
     ]) {
       final tile = find.widgetWithText(SwitchListTile, title);

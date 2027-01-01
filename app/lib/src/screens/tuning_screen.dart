@@ -58,8 +58,6 @@ class TuningScreen extends StatelessWidget {
               stepsHz: controller.gpuLadder,
               minHz: gpuMin,
               maxHz: gpuMax,
-              fallbackFloorHz: 338000000,
-              fallbackCeilingHz: 1612000000,
               onChanged: (low, high) => controller.setGpuRange(low, high),
             ),
           ),
@@ -227,10 +225,9 @@ int _nearestStep(List<int> steps, int hz) {
 /// The published frequency steps closest to [hz], sorted ascending.
 ///
 /// Sliders work in whole steps so a value the kernel does not offer can never
-/// be sent. An empty or single-step ladder falls back to a single bound.
-List<int> frequencySteps(List<int> publishedHz, {int fallbackHz = 1}) {
+/// be sent. Missing operating points remain unavailable.
+List<int> frequencySteps(List<int> publishedHz) {
   final steps = publishedHz.where((step) => step > 0).toSet().toList()..sort();
-  if (steps.isEmpty) return [fallbackHz];
   return steps;
 }
 
@@ -253,8 +250,6 @@ class FrequencyRangeField extends StatefulWidget {
     this.unitDivisor = 1000000,
     this.unit = 'MHz',
     this.staged = false,
-    this.fallbackFloorHz = 338000000,
-    this.fallbackCeilingHz = 1612000000,
   });
 
   final String title;
@@ -270,8 +265,6 @@ class FrequencyRangeField extends StatefulWidget {
   final int unitDivisor;
   final String unit;
   final bool staged;
-  final int fallbackFloorHz;
-  final int fallbackCeilingHz;
 
   @override
   State<FrequencyRangeField> createState() => _FrequencyRangeFieldState();
@@ -329,9 +322,28 @@ class _FrequencyRangeFieldState extends State<FrequencyRangeField> {
   @override
   Widget build(BuildContext context) {
     final palette = DashPalette.of(context);
-    final steps = widget.stepsHz.isEmpty
-        ? [widget.fallbackFloorHz, widget.fallbackCeilingHz]
-        : frequencySteps(widget.stepsHz);
+    final steps = frequencySteps(widget.stepsHz);
+    if (steps.isEmpty) {
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          if (widget.onToggle != null)
+            SwitchListTile(
+              contentPadding: EdgeInsets.zero,
+              title: Text(widget.title),
+              subtitle: const Text('Frequency steps unavailable from kernel'),
+              value: widget.enabled,
+              onChanged: widget.enabled ? widget.onToggle : null,
+            )
+          else
+            const Text('Frequency steps unavailable from kernel'),
+          if (widget.enabled && widget.onToggle != null)
+            Text(
+              'Saved range: ${_label(widget.minHz)} – ${_label(widget.maxHz)}',
+            ),
+        ],
+      );
+    }
     final minHz = _draftMin ?? widget.minHz;
     final maxHz = _draftMax ?? widget.maxHz;
     // A bound of 0 means "no bound": the widest range the ladder offers.
@@ -356,6 +368,13 @@ class _FrequencyRangeFieldState extends State<FrequencyRangeField> {
             onChanged: widget.onToggle,
           ),
         if (widget.enabled) ...[
+          if ((minHz != 0 && !steps.contains(minHz)) ||
+              (maxHz != 0 && !steps.contains(maxHz)) ||
+              minHz > maxHz)
+            Text(
+              'Requested range unavailable: ${_label(minHz)} – ${_label(maxHz)}. '
+              'Adjust the range to supported steps.',
+            ),
           Row(
             children: [
               Icon(Icons.arrow_downward, size: 14, color: palette.muted),
@@ -586,8 +605,6 @@ class _CpuClusterCard extends StatelessWidget {
               minHz: appliedRange?[0] ?? minKHz,
               maxHz: appliedRange?[1] ?? maxKHz,
               unitDivisor: 1000,
-              fallbackFloorHz: minKHz,
-              fallbackCeilingHz: maxKHz,
               onChanged: (low, high) =>
                   controller.setCpuRange(policy, low, high),
             ),

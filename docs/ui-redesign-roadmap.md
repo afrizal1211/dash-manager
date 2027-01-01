@@ -197,4 +197,42 @@ Live device checks confirm search reduces two stored profiles to one, clearing r
 
 ![Profile search and management on MT6991](verification-2027-01-02/profile-management.jpg)
 
-M3 remains in progress. Rich application identity, capability-based preset previews, frequency fallback handling, and complete import/export round-trip verification remain pending. M4–M7 gates remain unchanged.
+At this checkpoint, rich application identity, capability-based preset previews,
+frequency fallback handling, and import/export round-trip verification remained
+pending. The frequency and import/export updates below supersede those two items.
+
+### M3 frequency validation and import/export — 2027-01-02
+
+CPU/GPU range controls now use only positive operating points published by the
+kernel. Missing or invalid frequency tables show an unavailable state, with no
+fallback sliders or Apply action. A stored override can still be disabled.
+Unsupported or inverted stored ranges must be corrected or disabled before
+saving a profile or preset. Other stored profile fields remain preserved.
+The shared range component applies the same missing-table behavior in Tuning.
+
+Import now normalizes JSON and base64 in the controller and sends one encoded
+protocol line. This fixes multiline JSON exports being split by the socket
+protocol and base64 input being encoded twice. JSON, bare base64, prefixed
+base64, and wrapped base64 round trips preserve profile and preset fields.
+Malformed documents fail locally; the daemon retains responsibility for full
+profile validation and atomic storage. Import explains that matching names are
+replaced.
+
+Verification: 82 Flutter tests pass without warnings; static analysis is clean.
+The existing Rust import test passes, including rejection before storage, JSON
+and base64 persistence, and invalid input. The ARM64 release build succeeds in
+20.0 seconds under a 5 GB memory limit and 200% CPU quota.
+
+The APK was installed on the connected MT6991 device. Inspection confirms
+24 GPU steps, 22 CPU policy0 steps, the stored 339–1800 MHz CPU range, and usable
+import/export dialogs. Editor and import checks were canceled; the stored
+profile file hash remained unchanged. No app crash appeared in the inspected
+crash buffer. Device evidence: [frequency editor](verification-2027-01-02/profile-frequency.jpg)
+and [import dialog](verification-2027-01-02/profile-import.jpg).
+
+M3 remains in progress: richer application identity, capability-based preset
+previews, other capability-dependent controls, and device verification of an
+actual import and automatic game activation remain pending. The import round
+trips above use Flutter transport mocks and the separate Rust storage test;
+they do not establish end-to-end device import behavior. M4–M7 gates remain
+unchanged.

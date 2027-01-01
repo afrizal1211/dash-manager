@@ -86,6 +86,8 @@ falls back to the fixed palette elsewhere. Density and reduced motion also persi
 
 Per-App editing now uses a dedicated page with expandable sections and persistent save actions. See the [editor verification](docs/ui-redesign-roadmap.md#dedicated-per-app-editor--2027-01-02).
 Governor and UFS scheduler overrides use kernel-published choices. Unsupported saved values must be corrected or disabled before saving a profile or preset.
+CPU/GPU ranges also require published frequency steps. Missing tables disable
+range controls; unsupported saved ranges must be corrected or disabled.
 Search profiles by package name and sort by package or enabled state. Duplicate
 opens a draft for another app; saving a new profile cannot overwrite an existing
 package. Profile actions wrap on narrow screens.
@@ -231,7 +233,9 @@ Expand a category for supported controls, ranges, and restore behavior.
   owner, original and applied value; `ACTION release <control>` gives one
   control back without touching the rest.
 - **Profiles import/export**: the Per-App screen shows the whole document as
-  JSON; import accepts JSON or `base64:` and merges profiles and presets.
+  JSON; import accepts JSON, base64, or `base64:` and merges profiles and presets.
+  Matching names are replaced. Multiline documents travel as one encoded protocol
+  line, and malformed documents are rejected before sending.
 - **Foreground detection**: the accessibility service sends
   `ACTION app.foreground <package>` to the daemon directly over the socket,
   so per-app profiles keep switching while the app is closed. When the app is
