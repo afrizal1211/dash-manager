@@ -1174,6 +1174,31 @@ void main() {
     },
   );
 
+  testWidgets('import dialog fits a small screen with keyboard', (
+    tester,
+  ) async {
+    mockDaemon();
+    final controller = makeController();
+    await pumpApp(tester, controller);
+    await tester.tap(find.text('Per-App'));
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(find.byTooltip('Import profiles'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('Import profiles'));
+    await tester.pumpAndSettle();
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(320, 640);
+    tester.view.viewInsets = const FakeViewPadding(bottom: 280);
+    addTearDown(tester.view.reset);
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+    expect(find.text('Cancel').hitTestable(), findsOneWidget);
+    await tester.tap(find.text('Cancel'));
+    await tester.pumpAndSettle();
+    expect(find.byType(AlertDialog), findsNothing);
+    controller.dispose();
+  });
+
   for (final entry in <String, Map<String, dynamic>>{
     'Touch report rate': {'touch': 480},
     'Refresh rate': {'refresh': 144},

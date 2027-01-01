@@ -324,6 +324,12 @@ subject to their existing gates.
 
 ### M3 device-published touch and refresh overrides — 2027-01-02
 
+Follow-up verification fixes import-dialog overflow on a 320 × 640 logical-pixel
+screen with a 280-pixel keyboard inset. The regression reproduced a 196-pixel
+bottom overflow. Native dialog scrolling now keeps Cancel available. All 101
+Flutter tests and static analysis pass. This follow-up is widget-tested; actual
+device import and automatic game activation remain pending.
+
 Per-App touch rates now come from the daemon and require supported touch
 hardware. Refresh rates use the panel's published modes without invented
 fallbacks. Both lists discard nonpositive and duplicate entries. New overrides

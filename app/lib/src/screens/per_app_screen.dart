@@ -1764,6 +1764,7 @@ class _ImportDialogState extends State<_ImportDialog> {
     return AlertDialog(
       backgroundColor: DashPalette.of(context).surface,
       title: const Text('Import profiles'),
+      scrollable: true,
       content: SizedBox(
         width: 520,
         child: Column(
