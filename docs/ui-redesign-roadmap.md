@@ -801,3 +801,92 @@ The implementation follows Android's documented
 M4 remains in progress: SurfaceFlinger/Shizuku access and measurement feasibility,
 presentation timing, and supported graphics API detection still need work. M7
 battery and long-running overhead acceptance remain open.
+
+### M4 SurfaceFlinger feasibility and root diagnostics — 2027-01-02
+
+The MT6991 compositor exposes per-layer actual presentation timestamps through
+both ADB shell and the existing root daemon. A separate opt-in
+`GET fps.presentation` endpoint now makes these readings available for engine
+verification. The installed app, gaming overlays, and history continue to use
+their existing providers; no provider selection or silent fallback was added.
+
+The implementation uses exact foreground package boundaries in SurfaceView
+layer names. This device returns `RequestedLayerState{... parentId=...}` debug
+strings instead of plain layer names. Removing the debug wrapper while keeping
+the leading window identifier is necessary: removing that identifier returned
+only the display period, with no frame records. Backgrounds and containers are
+not substituted for live buffers. Multiple live candidates remain ambiguous
+even when they report the same rate. More than three candidates is an explicit
+unavailable state rather than an unbounded scan.
+
+Presentation rate uses intervals between distinct actual presentation
+timestamps within the last two seconds. Pending fences, zero records, stale
+records, clock reversal, malformed rows, and future timestamps never become
+invented FPS. The first display-period line is not a frame measurement. The
+mean presentation interval is not a rendering duration. Cached responses retain
+their measurement and recompute frame age; readings expire even inside the
+one-second cache. Foreground identity is checked again after compositor reads.
+
+Compositor commands use fixed executable paths and argument arrays without a
+shell. Each `dumpsys` has a 250 ms service timeout and a one-second outer process
+timeout. Retained output is limited to 256 KiB per command. No statistics are
+cleared and no compositor configuration is changed. Concurrent refreshes return
+`busy` instead of queuing behind the diagnostic sampler. Kernel-control requests
+do not acquire its cache lock. There is no background presentation worker.
+
+Validation:
+
+- All 150 Rust tests pass. Eight added checks cover exact layer identity,
+  timestamp calculations, pending/duplicate/stale/invalid records, multiple
+  live layers, empty containers, command errors, and tuning-lock isolation.
+- Clippy with `-D warnings`, formatting, and diff checks pass. The ARM64 release
+  binary builds with at least 16 KiB LOAD alignment. Checks ran sequentially
+  under the existing memory/CPU limits. Flutter and Kotlin did not change.
+- The new daemon was installed after saving the prior binary. Its SHA256 was
+  checked before and after installation.
+- With Honor of Kings foreground, the endpoint initially reported
+  `no_frame_timestamps`, then measured 49.48, 116.68, 120.45, and 120.41 FPS as
+  the app transitioned. A separate raw compositor read measured 120.43 FPS.
+  These are short functional observations, not a game benchmark.
+- An immediate cached read retained the same FPS and frame count while frame
+  age advanced from 263.68 ms to 298.60 ms. Concurrent cached presentation,
+  status, and hardware-metric requests completed successfully.
+- Home reports `no_matching_layer`; the first request before a heartbeat
+  reports `foreground_unavailable`. Neither substitutes display refresh rate.
+- `GET settings`, profile contents/hash, native preferences, gaming config, and
+  five stored session summaries match the saved baseline. Recording is inactive
+  and kernel ownership is empty after leaving the game. `GET fps` still reports
+  the separate `fpsgo_scheduler` source.
+
+The [sanitized device evidence](verification-2027-01-02/surfaceflinger.json)
+retains measurements without unrelated application diagnostics.
+
+Shizuku's manager package and service process are absent on this device. ADB
+shell success demonstrates command feasibility at shell privilege, not a tested
+Shizuku connection or permission lifecycle. Future Shizuku integration must use
+the supported UserService path with explicit binder/permission/death handling;
+the deprecated `newProcess` path is not a substitute. No dependency was added
+or installed merely to report an untested connection.
+
+Graphics API detection remains unavailable. The exact game record in
+`dumpsys gpu` contains both `createdGlesContext = 1` and
+`createdVulkanDevice = 1`, while `gfxinfo` reports `Pipeline=Skia (Vulkan)`.
+These observations do not identify which API presents the game's SurfaceView,
+so the app must not infer a Vulkan/OpenGL ES label from them.
+
+Primary references reviewed:
+
+- [AOSP SurfaceFlinger source](https://android.googlesource.com/platform/frameworks/native/+/refs/heads/main/services/surfaceflinger/SurfaceFlinger.cpp):
+  exact-name latency lookup, list formatting, and display-period header.
+- [AOSP FrameTracker source](https://android.googlesource.com/platform/frameworks/native/+/refs/heads/main/services/surfaceflinger/FrameTracker.cpp):
+  desired/actual/ready column order and pending presentation fences.
+- [Shizuku API guide](https://github.com/RikkaApps/Shizuku-API): permission
+  checks, privileged UserService, and deprecated process API.
+- [FPS Meter Android reference](https://github.com/rdevz-ph/FPS-Meter-Android):
+  provider separation and telemetry design inspiration. No source or assets
+  from that project were copied.
+
+M4 remains in progress. The SurfaceFlinger engine now has an independently
+verified root path. App provider selection, overlay/history integration,
+Shizuku connection handling, and reliable graphics API attribution remain open.
+M7 battery and extended overhead acceptance remain unverified.

@@ -1,0 +1,189 @@
+{
+  "date": "2027-01-02",
+  "device": {
+    "model": "Xiaomi Dash",
+    "soc": "MT6991"
+  },
+  "scope": "Functional root-daemon presentation diagnostics; not a game benchmark or battery acceptance result.",
+  "daemonSha256": "08dab26c9b5a6da442012e0af8b3b004894bfbd10bba577ac860c40923b61cb9",
+  "access": {
+    "adbShellCompositor": true,
+    "rootDaemonCompositor": true,
+    "shizukuManagerInstalled": false,
+    "shizukuServiceObserved": false,
+    "shizukuConnectionTested": false
+  },
+  "initial": {
+    "access": "root_daemon",
+    "fps": null,
+    "frameAgeMs": null,
+    "frameCount": null,
+    "layer": null,
+    "meanPresentIntervalMs": null,
+    "package": null,
+    "source": "surfaceflinger_presentation",
+    "status": "foreground_unavailable",
+    "windowMs": null
+  },
+  "samples": [
+    {
+      "value": {
+        "access": "root_daemon",
+        "fps": null,
+        "frameAgeMs": null,
+        "frameCount": null,
+        "layer": null,
+        "meanPresentIntervalMs": null,
+        "package": "com.levelinfinite.sgameGlobal",
+        "source": "surfaceflinger_presentation",
+        "status": "no_frame_timestamps",
+        "windowMs": null
+      },
+      "elapsedMs": 107.28
+    },
+    {
+      "value": {
+        "access": "root_daemon",
+        "fps": null,
+        "frameAgeMs": null,
+        "frameCount": null,
+        "layer": null,
+        "meanPresentIntervalMs": null,
+        "package": "com.levelinfinite.sgameGlobal",
+        "source": "surfaceflinger_presentation",
+        "status": "no_frame_timestamps",
+        "windowMs": null
+      },
+      "elapsedMs": 37.7
+    },
+    {
+      "value": {
+        "access": "root_daemon",
+        "fps": 49.47889838537935,
+        "frameAgeMs": 263.682692,
+        "frameCount": 61,
+        "layer": "eea3426 SurfaceView[com.levelinfinite.sgameGlobal/com.levelinfinite.sgameGlobal.SGameGlobalActivity](BLAST)#30331",
+        "meanPresentIntervalMs": 20.2106359,
+        "package": "com.levelinfinite.sgameGlobal",
+        "source": "surfaceflinger_presentation",
+        "status": "available",
+        "windowMs": 1212.638154
+      },
+      "elapsedMs": 112.1
+    },
+    {
+      "value": {
+        "access": "root_daemon",
+        "fps": 49.47889838537935,
+        "frameAgeMs": 298.600231,
+        "frameCount": 61,
+        "layer": "eea3426 SurfaceView[com.levelinfinite.sgameGlobal/com.levelinfinite.sgameGlobal.SGameGlobalActivity](BLAST)#30331",
+        "meanPresentIntervalMs": 20.2106359,
+        "package": "com.levelinfinite.sgameGlobal",
+        "source": "surfaceflinger_presentation",
+        "status": "available",
+        "windowMs": 1212.638154
+      },
+      "elapsedMs": 34.45
+    },
+    {
+      "value": {
+        "access": "root_daemon",
+        "fps": 116.6772753067909,
+        "frameAgeMs": 15.405846,
+        "frameCount": 126,
+        "layer": "eea3426 SurfaceView[com.levelinfinite.sgameGlobal/com.levelinfinite.sgameGlobal.SGameGlobalActivity](BLAST)#30331",
+        "meanPresentIntervalMs": 8.570649232000001,
+        "package": "com.levelinfinite.sgameGlobal",
+        "source": "surfaceflinger_presentation",
+        "status": "available",
+        "windowMs": 1071.331154
+      },
+      "elapsedMs": 111.18
+    },
+    {
+      "value": {
+        "access": "root_daemon",
+        "fps": 120.44513558197201,
+        "frameAgeMs": 11.835308,
+        "frameCount": 126,
+        "layer": "eea3426 SurfaceView[com.levelinfinite.sgameGlobal/com.levelinfinite.sgameGlobal.SGameGlobalActivity](BLAST)#30331",
+        "meanPresentIntervalMs": 8.302535384,
+        "package": "com.levelinfinite.sgameGlobal",
+        "source": "surfaceflinger_presentation",
+        "status": "available",
+        "windowMs": 1037.816923
+      },
+      "elapsedMs": 92.54
+    },
+    {
+      "value": {
+        "access": "root_daemon",
+        "fps": 120.409551185286,
+        "frameAgeMs": 2.824307,
+        "frameCount": 127,
+        "layer": "eea3426 SurfaceView[com.levelinfinite.sgameGlobal/com.levelinfinite.sgameGlobal.SGameGlobalActivity](BLAST)#30331",
+        "meanPresentIntervalMs": 8.304989015873016,
+        "package": "com.levelinfinite.sgameGlobal",
+        "source": "surfaceflinger_presentation",
+        "status": "available",
+        "windowMs": 1046.428616
+      },
+      "elapsedMs": 127.96
+    }
+  ],
+  "concurrentCachedRequests": {
+    "presentation1": {
+      "elapsedMs": 33.65,
+      "status": "available",
+      "source": "surfaceflinger_presentation"
+    },
+    "presentation2": {
+      "elapsedMs": 34.79,
+      "status": "available",
+      "source": "surfaceflinger_presentation"
+    },
+    "status": {
+      "elapsedMs": 51.01,
+      "status": null,
+      "source": null
+    },
+    "metrics": {
+      "elapsedMs": 83.53,
+      "status": null,
+      "source": null
+    }
+  },
+  "independentRawRing": {
+    "frameCount": 126,
+    "spanNs": 1037946461,
+    "fps": 120.43010376428269
+  },
+  "graphicsApi": {
+    "gamePackage": "com.levelinfinite.sgameGlobal",
+    "createdGlesContext": 1,
+    "createdVulkanDevice": 1,
+    "createdVulkanSwapchain": 0,
+    "gfxinfoPipeline": "Skia (Vulkan)",
+    "gameSurfaceApi": "unavailable"
+  },
+  "baselineChecks": {
+    "settings": true,
+    "app.profiles": true,
+    "profileHash": true,
+    "prefs": true
+  },
+  "gamingBaselineChecks": {
+    "config": true,
+    "sessions": true,
+    "active": true,
+    "armed": true
+  },
+  "remaining": [
+    "App provider selection",
+    "SurfaceFlinger overlay/history integration",
+    "Shizuku connection and permission lifecycle",
+    "Game SurfaceView API attribution",
+    "Battery and extended overhead acceptance"
+  ]
+}

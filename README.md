@@ -189,6 +189,14 @@ snapshots. The first read, missing counters, and gaps longer than five seconds
 show unavailable CPU until the next valid interval. No telemetry worker polls
 while no consumer requests readings.
 
+The daemon also exposes opt-in **SurfaceFlinger presentation diagnostics** through
+`GET fps.presentation`. This uses the existing root daemon and exact foreground
+SurfaceView names. It reports recent presentation intervals, sample age, and
+explicit unavailable states. This endpoint is not yet selectable in the app or
+used by overlays/history. Shizuku integration remains pending; ADB shell access
+does not establish that a Shizuku connection is available. See the
+[M4 verification](docs/ui-redesign-roadmap.md#m4-surfaceflinger-feasibility-and-root-diagnostics--2027-01-02).
+
 Enable **Settings → Floating overlay → Show overlay**, then grant Android's
 **display over other apps** permission. One foreground service draws three styles:
 
@@ -413,6 +421,18 @@ fields. Its additive `measurement` object contains `source`, `status`, `package`
 `fpsgo_scheduler`; only `status: available` carries an attributed rate. Foreground
 heartbeats expire after eight seconds. The read timestamp records when the daemon
 examines scheduler data, not when an individual frame was presented.
+
+`GET fps.presentation` is an independent diagnostic endpoint. It returns
+`source: surfaceflinger_presentation`, `access: root_daemon`, `status`, and the
+detected `package`. Available readings include `fps`, `meanPresentIntervalMs`,
+`frameAgeMs`, `frameCount`, `windowMs`, and the exact `layer`. Intervals come from
+actual presentation timestamps in a recent two-second window; the displayed
+mean interval is not CPU/GPU rendering duration. Multiple live matching layers,
+missing timestamps, expired foreground heartbeats, and frames older than two
+seconds remain unavailable. Display refresh period alone never produces FPS.
+Reads are cached per package for one second, recheck frame age on each response,
+and run outside the kernel-control ownership lock. This endpoint does not change
+the existing `GET fps` contract or recording source.
 
 `GET metrics` keeps its existing nullable hardware fields and adds
 `readAtUnixMs` and `cpuIntervalMs`. Responses within one second share the same

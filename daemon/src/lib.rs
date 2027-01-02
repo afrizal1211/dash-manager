@@ -19,6 +19,7 @@ pub mod lock;
 pub mod memory;
 pub mod node;
 pub mod per_app;
+pub mod presentation;
 pub mod protocol;
 pub mod resolution;
 pub mod service;
