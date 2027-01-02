@@ -1203,6 +1203,9 @@ fn handle_inner(line: &str) -> Result<Value, String> {
 }
 
 fn get(target: &str) -> Result<Value, String> {
+    if target == "metrics" {
+        return Ok(crate::telemetry::snapshot());
+    }
     let service = service();
     match target {
         "daemon" => Ok(json!({"version": protocol::VERSION, "device": "dash"})),
@@ -1344,7 +1347,6 @@ fn get(target: &str) -> Result<Value, String> {
             "supported": Path::new(dash::FPSGO_ENABLE).exists(),
             "enabled": node::read_number(Path::new(dash::FPSGO_ENABLE)).ok(),
         })),
-        "metrics" => Ok(crate::telemetry::snapshot()),
         "fps" => Ok(crate::fps::snapshot(
             crate::gaming::foreground_package().as_deref(),
         )),
@@ -2468,6 +2470,20 @@ mod tests {
         let _guard = crate::store::test_lock();
         let answer = handle("SET brightness 0");
         assert!(answer.starts_with("ERR "), "unexpected answer: {answer}");
+    }
+
+    #[test]
+    fn metrics_do_not_wait_for_the_control_lock() {
+        let _guard = crate::store::test_lock();
+        let control = service();
+        let (send, receive) = std::sync::mpsc::channel();
+        let worker = std::thread::spawn(move || {
+            send.send(handle("GET metrics")).unwrap();
+        });
+        let answer = receive.recv_timeout(std::time::Duration::from_secs(2));
+        drop(control);
+        worker.join().unwrap();
+        assert!(answer.unwrap().starts_with("OK "));
     }
 
     #[test]

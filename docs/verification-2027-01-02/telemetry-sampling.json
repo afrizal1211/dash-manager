@@ -1,0 +1,85 @@
+{
+  "date": "2027-01-02",
+  "device": "Xiaomi Dash / MT6991 / Android API 37",
+  "method": "ADB root dashd request GET metrics; end-to-end host monotonic timings include ADB and su overhead",
+  "beforeElapsedMs": [
+    185.93,
+    192.6,
+    178.34,
+    195.74,
+    191.09,
+    192.6,
+    191.44,
+    190.72
+  ],
+  "afterElapsedMs": [
+    131.67,
+    45.18,
+    35.54,
+    39.82,
+    38.86,
+    30.56,
+    35.24,
+    29.48
+  ],
+  "beforeMedianMs": 191.26,
+  "afterMedianMs": 37.2,
+  "afterReadAtUnixMs": [
+    1798873508734,
+    1798873508734,
+    1798873508734,
+    1798873508734,
+    1798873508734,
+    1798873508734,
+    1798873508734,
+    1798873508734
+  ],
+  "concurrentReadAtUnixMs": [
+    1798873508734,
+    1798873508734,
+    1798873508734
+  ],
+  "concurrentStatusSucceeded": true,
+  "afterSixSecondIdle": {
+    "cpuPercent": null,
+    "cpuIntervalMs": null
+  },
+  "cpuCounterComparisons": [
+    {
+      "lowerPercent": 13,
+      "upperPercent": 23,
+      "daemonPercent": 17,
+      "cpuIntervalMs": 1241,
+      "withinBounds": true
+    },
+    {
+      "lowerPercent": 6,
+      "upperPercent": 13,
+      "daemonPercent": 9,
+      "cpuIntervalMs": 1254,
+      "withinBounds": true
+    },
+    {
+      "lowerPercent": 1,
+      "upperPercent": 4,
+      "daemonPercent": 2,
+      "cpuIntervalMs": 1270,
+      "withinBounds": true
+    },
+    {
+      "lowerPercent": 1,
+      "upperPercent": 4,
+      "daemonPercent": 2,
+      "cpuIntervalMs": 1273,
+      "withinBounds": true
+    },
+    {
+      "lowerPercent": 1,
+      "upperPercent": 4,
+      "daemonPercent": 2,
+      "cpuIntervalMs": 1275,
+      "withinBounds": true
+    }
+  ],
+  "limits": "Short functional check only; no battery, sustained runtime overhead, or new UI acceptance claim."
+}

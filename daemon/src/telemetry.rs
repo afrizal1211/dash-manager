@@ -1,4 +1,4 @@
-//! A one-shot hardware snapshot for the in-app monitors and the overlay.
+//! A shared, on-demand hardware snapshot for monitors, overlay, and recording.
 //!
 //! Everything here is read-only and comes from files the kernel already
 //! publishes: cpufreq and devfreq nodes, `/proc/meminfo`, `/proc/stat`,
@@ -13,6 +13,8 @@ use crate::diagnostics;
 use crate::node;
 use serde_json::{Value, json};
 use std::path::Path;
+use std::sync::{Mutex, OnceLock};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 /// One `cpu` line of `/proc/stat`, split into busy and total jiffies.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -57,8 +59,8 @@ pub fn busy_percent(before: CpuTimes, after: CpuTimes) -> Option<i64> {
     if total == 0 {
         return None;
     }
-    let busy = after.busy.saturating_sub(before.busy);
-    Some(((busy as u128 * 100) / total as u128) as i64)
+    let busy = after.busy.checked_sub(before.busy)?;
+    (busy <= total).then(|| ((busy as u128 * 100) / total as u128) as i64)
 }
 
 /// Used RAM as a percentage of the total, or `None` without a total.
@@ -134,24 +136,65 @@ fn policy_freq(policy: i32) -> Option<i64> {
     read_i64(&dash::policy_dir(policy).join("scaling_cur_freq"))
 }
 
-/// The current CPU busy percentage.
-///
-/// `/proc/stat` only accumulates, so a percentage needs two samples. This
-/// one takes both a tenth of a second apart, which is short enough that a
-/// caller polling once a second does not notice.
-pub fn cpu_busy_percent() -> Option<i64> {
-    let first = parse_cpu_times(&node::read(Path::new("/proc/stat")).ok()?)
-        .first()
-        .copied()?;
-    std::thread::sleep(std::time::Duration::from_millis(100));
-    let second = parse_cpu_times(&node::read(Path::new("/proc/stat")).ok()?)
-        .first()
-        .copied()?;
-    busy_percent(first, second)
+const SAMPLE_PERIOD: Duration = Duration::from_secs(1);
+const MAX_CPU_INTERVAL: Duration = Duration::from_secs(5);
+
+struct Reading {
+    at: Instant,
+    cpu: Option<CpuTimes>,
+    value: Value,
 }
 
-/// The live hardware snapshot: every metric the UI can honestly show.
+#[derive(Default)]
+struct Sampler {
+    last: Option<Reading>,
+}
+
+impl Sampler {
+    fn snapshot(
+        &mut self,
+        now: Instant,
+        read: impl FnOnce() -> (Value, Option<CpuTimes>),
+    ) -> Value {
+        let elapsed = self
+            .last
+            .as_ref()
+            .and_then(|last| now.checked_duration_since(last.at));
+        if elapsed.is_some_and(|age| age < SAMPLE_PERIOD) {
+            return self.last.as_ref().unwrap().value.clone();
+        }
+        let (mut value, cpu) = read();
+        let interval = elapsed.filter(|age| *age <= MAX_CPU_INTERVAL);
+        let percent = interval.and_then(|_| busy_percent(self.last.as_ref()?.cpu?, cpu?));
+        value["cpuPercent"] = json!(percent);
+        value["cpuIntervalMs"] = json!(percent.and(interval.map(|age| age.as_millis())));
+        self.last = Some(Reading {
+            at: now,
+            cpu,
+            value,
+        });
+        self.last.as_ref().unwrap().value.clone()
+    }
+}
+
+/// All consumers share at most one kernel read per second. No idle worker.
 pub fn snapshot() -> Value {
+    static SAMPLER: OnceLock<Mutex<Sampler>> = OnceLock::new();
+    let mut sampler = SAMPLER
+        .get_or_init(|| Mutex::new(Sampler::default()))
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    sampler.snapshot(Instant::now(), read_snapshot)
+}
+
+fn read_snapshot() -> (Value, Option<CpuTimes>) {
+    let read_at = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .ok()
+        .map(|time| time.as_millis().min(u128::from(u64::MAX)) as u64);
+    let cpu = node::read(Path::new("/proc/stat"))
+        .ok()
+        .and_then(|raw| parse_cpu_times(&raw).first().copied());
     let memory = meminfo();
     let (load1, threads) = loadavg();
     let temps = diagnostics::temps();
@@ -161,8 +204,8 @@ pub fn snapshot() -> Value {
     let battery_current_ua = crate::charging::current_ua();
     let battery_voltage_uv = crate::charging::voltage_uv();
 
-    json!({
-        "cpuPercent": cpu_busy_percent(),
+    let value = json!({
+        "readAtUnixMs": read_at,
         "cpuTempC": temps.cpu_c,
         "gpuTempC": temps.gpu_c,
         "npuTempC": temps.npu_c,
@@ -210,7 +253,8 @@ pub fn snapshot() -> Value {
         "batteryStatus": crate::charging::status(),
         "hottestC": temps.hottest_c,
         "hottestName": temps.hottest_name,
-    })
+    });
+    (value, cpu)
 }
 
 #[cfg(test)]
@@ -253,6 +297,156 @@ mod tests {
         // 50 busy of 100 elapsed jiffies.
         assert_eq!(busy_percent(before, after), Some(50));
         assert_eq!(busy_percent(before, before), None);
+        assert_eq!(busy_percent(after, before), None);
+        assert_eq!(
+            busy_percent(
+                before,
+                CpuTimes {
+                    busy: 99,
+                    total: 300
+                }
+            ),
+            None
+        );
+        assert_eq!(
+            busy_percent(
+                before,
+                CpuTimes {
+                    busy: 201,
+                    total: 300
+                }
+            ),
+            None
+        );
+    }
+
+    #[test]
+    fn consumers_share_a_snapshot_until_the_next_second() {
+        let mut sampler = Sampler::default();
+        let now = Instant::now();
+        let first = sampler.snapshot(now, || {
+            (
+                json!({"gpuHz": 338_000_000}),
+                Some(CpuTimes {
+                    busy: 100,
+                    total: 200,
+                }),
+            )
+        });
+        assert!(first["cpuPercent"].is_null());
+        assert!(first["cpuIntervalMs"].is_null());
+        assert_eq!(
+            sampler.snapshot(now + Duration::from_millis(999), || panic!("cached read")),
+            first
+        );
+        let second = sampler.snapshot(now + SAMPLE_PERIOD, || {
+            (
+                json!({"gpuHz": 936_000_000}),
+                Some(CpuTimes {
+                    busy: 140,
+                    total: 300,
+                }),
+            )
+        });
+        assert_eq!(second["cpuPercent"], 40);
+        assert_eq!(second["cpuIntervalMs"], 1000);
+        assert_eq!(second["gpuHz"], 936_000_000);
+    }
+
+    #[test]
+    fn missing_or_reset_cpu_counters_need_a_new_baseline() {
+        let mut sampler = Sampler::default();
+        let now = Instant::now();
+        for (second, cpu, percent) in [
+            (0, None, None),
+            (
+                1,
+                Some(CpuTimes {
+                    busy: 10,
+                    total: 100,
+                }),
+                None,
+            ),
+            (
+                2,
+                Some(CpuTimes {
+                    busy: 20,
+                    total: 200,
+                }),
+                Some(10),
+            ),
+            (
+                3,
+                Some(CpuTimes {
+                    busy: 5,
+                    total: 300,
+                }),
+                None,
+            ),
+            (
+                4,
+                Some(CpuTimes {
+                    busy: 150,
+                    total: 400,
+                }),
+                None,
+            ),
+            (
+                5,
+                Some(CpuTimes {
+                    busy: 160,
+                    total: 500,
+                }),
+                Some(10),
+            ),
+            (6, None, None),
+            (
+                7,
+                Some(CpuTimes {
+                    busy: 520,
+                    total: 600,
+                }),
+                None,
+            ),
+        ] {
+            let value = sampler.snapshot(now + Duration::from_secs(second), || (json!({}), cpu));
+            assert_eq!(value["cpuPercent"], json!(percent), "second {second}");
+            assert_eq!(value["cpuIntervalMs"], json!(percent.map(|_| 1000)));
+        }
+    }
+
+    #[test]
+    fn idle_gaps_and_reversed_time_restart_cpu_sampling() {
+        let mut sampler = Sampler::default();
+        let now = Instant::now();
+        let read = || {
+            (
+                json!({}),
+                Some(CpuTimes {
+                    busy: 10,
+                    total: 100,
+                }),
+            )
+        };
+        sampler.snapshot(now, read);
+        let boundary = now + MAX_CPU_INTERVAL;
+        let value = sampler.snapshot(boundary, || {
+            (
+                json!({}),
+                Some(CpuTimes {
+                    busy: 20,
+                    total: 200,
+                }),
+            )
+        });
+        assert_eq!(value["cpuPercent"], 10);
+        assert_eq!(value["cpuIntervalMs"], 5000);
+        let value = sampler.snapshot(boundary + MAX_CPU_INTERVAL + Duration::from_nanos(1), read);
+        assert!(value["cpuPercent"].is_null());
+        assert!(value["cpuIntervalMs"].is_null());
+        let value = sampler.snapshot(now, read);
+        assert!(value["cpuPercent"].is_null());
+        assert!(value["cpuIntervalMs"].is_null());
     }
 
     #[test]

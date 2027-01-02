@@ -703,3 +703,49 @@ defect. M4 remains in progress: coordinated telemetry sampling, Choreographer
 application callback measurement, SurfaceFlinger/Shizuku feasibility, and
 graphics API availability still require work. This checkpoint does not claim
 game presentation timing or complete M5 bounds and permission acceptance.
+
+### M4 shared hardware sampling — 2027-01-02
+
+Hardware monitoring, the overlay, and session recording now reuse one demand-driven
+daemon snapshot for one second. The existing `GET metrics` fields remain
+compatible. Additive `readAtUnixMs` and `cpuIntervalMs` describe the shared read
+and CPU measurement interval. The sampler has no background worker and performs
+no reads without a consumer.
+
+CPU utilization uses successive `/proc/stat` counters instead of sleeping
+100 ms inside each snapshot. The first read, unreadable counters, reset or
+inconsistent counters, and intervals longer than five seconds return null CPU
+utilization and null interval metadata. A new valid interval restores CPU
+utilization. The cache serializes concurrent consumers so they share a read.
+`GET metrics` bypasses the control ownership lock; monitoring no longer holds
+that lock during hardware collection. Other kernel operations are unchanged.
+
+The control-lock regression fails against the preceding implementation with a
+timeout and passes after this change. All 142 Rust tests pass, including cache
+boundaries, counter resets, missing reads, idle gaps, and clock ordering. Clippy
+with warnings denied, formatting, and diff checks pass. The ARM64 release daemon
+builds with at least 16 KiB ELF LOAD alignment under the existing 4 GiB memory
+and 200% CPU limits. Only the daemon changes; the installed APK is reused.
+
+The new daemon is installed and running on rooted MT6991, with its predecessor
+saved for rollback. Eight sequential ADB requests have median end-to-end latency
+of 191.26 ms before and 37.20 ms afterward. All eight new responses share one
+read timestamp. Three concurrent metric requests also share that timestamp,
+alongside a successful independent status request. After six seconds without a
+consumer, CPU utilization is unavailable on the next read. Five subsequent
+intervals match bounds calculated from `/proc/stat` readings surrounding each
+request. These are short functional measurements, not battery or overhead
+acceptance results.
+
+All original hardware settings, profile contents and file hash, five historical
+sessions, gaming configuration, and overlay preferences remain unchanged.
+Recording is inactive and no kernel controls remain owned. The phone locked
+before additional visual review, so this checkpoint claims backend verification
+only. Existing Flutter and Android UI binaries are unchanged.
+
+The [sampling evidence](verification-2027-01-02/telemetry-sampling.json) records
+request timings, shared timestamps, and CPU counter comparisons. This closes
+the blocking and duplicate hardware-sampling issue. M4 still requires
+Choreographer application callback measurement and SurfaceFlinger/Shizuku
+feasibility checks. Presentation timing, graphics API detection, and M7 battery
+acceptance remain unverified.

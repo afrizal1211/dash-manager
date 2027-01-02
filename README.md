@@ -176,6 +176,12 @@ measurement source and daemon-read age; FPSGO does not expose frame timestamps.
 These scheduler rates are not measured presentation timing. Missing sensors
 remain unavailable.
 
+Hardware monitoring, overlays, and session recording share one on-demand daemon
+snapshot per second. CPU utilization uses counter differences between fresh
+snapshots. The first read, missing counters, and gaps longer than five seconds
+show unavailable CPU until the next valid interval. No telemetry worker polls
+while no consumer requests readings.
+
 Enable **Settings → Floating overlay → Show overlay**, then grant Android's
 **display over other apps** permission. One foreground service draws three styles:
 
@@ -400,6 +406,12 @@ fields. Its additive `measurement` object contains `source`, `status`, `package`
 `fpsgo_scheduler`; only `status: available` carries an attributed rate. Foreground
 heartbeats expire after eight seconds. The read timestamp records when the daemon
 examines scheduler data, not when an individual frame was presented.
+
+`GET metrics` keeps its existing nullable hardware fields and adds
+`readAtUnixMs` and `cpuIntervalMs`. Responses within one second share the same
+snapshot, including its read timestamp. CPU utilization is calculated over
+`cpuIntervalMs`; this field is null whenever CPU utilization is unavailable.
+Hardware telemetry reads do not hold the kernel-control ownership lock.
 
 </details>
 
