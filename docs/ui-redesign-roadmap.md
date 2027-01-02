@@ -611,3 +611,37 @@ exactly. No profile or preset is applied during this check.
 This closes the nonempty device import/export verification item. Full milestone
 sign-off still requires the remaining acceptance review; broader runtime,
 permission, and battery checks remain in M7.
+
+### M3 acceptance review — 2027-01-02
+
+The installed MT6991 release passes the remaining profile-management device
+checks. Searching installed applications for `sgame` resolves Honor of Kings;
+selection fills `com.levelinfinite.sgameGlobal`. Saving a new draft for that
+existing package displays the duplicate warning and preserves both profiles.
+Cancel returns to the profile list without a write.
+
+Duplicate copies Wuthering Waves into a new draft. The QA target
+`com.dashmanager.qa.m3duplicate` is disabled before saving. Save as preset creates
+`qa-m3-duplicate-20270102`; Save Profile creates the separate profile. Both saved
+documents exactly match the source profile except for `enabled: false`. Both
+survive an application force-stop and relaunch. The saved preset opens its
+control preview, and Cancel changes neither hardware settings nor stored fields.
+Only these two QA entries are removed afterward. The complete original profile
+document, all reported hardware settings, gaming configuration, and profile file
+SHA-256 are restored exactly:
+`819fc8938448f5ff5e41f75c99ea1b798dc7450d49291a48585474fa0a47b9e6`.
+
+On this HyperOS device, force-stop also clears the enabled Accessibility service.
+The application reports that access is off. The previously enabled Dash Manager
+service is restored, and the interface reports Detection service connected after
+resume. This platform behavior must be considered in later lifecycle checks.
+
+M3 gate coverage now includes application selection, profile search/sort,
+save/cancel, duplicate protection, stored-field preservation, persistence,
+frequency-template preview/staging, and nonempty import/export on the device.
+Global preset application remains covered by transport and daemon tests; this
+checkpoint does not apply a global preset to the device. Existing regression
+evidence is the 175-test Flutter suite from the preceding implementation; no
+application code changes or rebuild are required for these live checks.
+Continue with M4 provider correctness. Cross-screen visual, permission, overhead,
+and long-running device acceptance remain in M7.
