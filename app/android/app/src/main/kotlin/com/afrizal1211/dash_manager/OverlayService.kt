@@ -118,6 +118,7 @@ class OverlayService : Service() {
                 posXpx = current.posXpx,
                 posYpx = current.posYpx,
                 expanded = current.expanded,
+                metricOrder = current.metricOrder,
             )
             saveConfig(context, migrated)
         }
@@ -527,16 +528,22 @@ class OverlayService : Service() {
         }
     }
 
-    private fun metricRow(
-        cfg: OverlayConfig,
-        rowKey: String,
-        label: String,
-        labelColor: Int,
-        keys: List<String>,
-    ): LinearLayout? {
-        val present = keys.filter { it in cfg.metrics }
-        if (present.isEmpty()) return null
-        return makeRow(rowKey, label, labelColor, present, { white })
+    private fun addMetricRows(column: LinearLayout, cfg: OverlayConfig, rtss: Boolean = false) {
+        cfg.metricRows().forEachIndexed { index, keys ->
+            val group = OverlayConfig.metricGroup(keys.first())
+            val label = if (group == "swap") "SWP" else group.uppercase(java.util.Locale.ROOT)
+            val labelColor = if (!rtss) cyan else Color.parseColor(when (group) {
+                "gpu" -> "#7CE38B"
+                "npu" -> "#C39BFF"
+                "bat" -> "#FFD166"
+                "ram", "swap" -> "#FF7AD9"
+                else -> "#59BCFF"
+            })
+            column.addView(makeRow(
+                "metric_$index", label, labelColor, keys, { white },
+                labelWidthDp = if (rtss) 48 else 34,
+            ))
+        }
     }
 
     /** Style A: grouped lines, cyan labels, FPS first. */
@@ -552,22 +559,7 @@ class OverlayService : Service() {
                 ),
             )
         }
-        metricRow(cfg, "cpu", "CPU", cyan, listOf("cpu_temp", "cpu_util", "cpu_freq", "cpu_cluster"))
-            ?.let(column::addView)
-        metricRow(cfg, "gpu", "GPU", cyan, listOf("gpu_temp", "gpu_util", "gpu_freq"))
-            ?.let(column::addView)
-        metricRow(cfg, "npu", "NPU", cyan, listOf("npu_temp"))
-            ?.let(column::addView)
-        metricRow(cfg, "soc", "SOC", cyan, listOf("soc_temp", "hottest"))
-            ?.let(column::addView)
-        metricRow(
-            cfg, "bat", "BAT", cyan,
-            listOf("bat_temp", "bat_percent", "bat_power", "bat_current"),
-        )?.let(column::addView)
-        metricRow(cfg, "ram", "RAM", cyan, listOf("ram_used", "ram_avail", "ram_percent"))
-            ?.let(column::addView)
-        metricRow(cfg, "swap", "SWP", cyan, listOf("swap_used"))
-            ?.let(column::addView)
+        addMetricRows(column, cfg)
         return column
     }
 
@@ -593,19 +585,7 @@ class OverlayService : Service() {
                 makeRow(key, label, labelColor, present, colorFor, labelWidthDp = 48),
             )
         }
-        rtssRow("gpu", "GPU", Color.parseColor("#7CE38B"), listOf("gpu_temp", "gpu_util", "gpu_freq"))
-        rtssRow("npu", "NPU", Color.parseColor("#C39BFF"), listOf("npu_temp"))
-        rtssRow(
-            "cpu", "CPU", Color.parseColor("#59BCFF"),
-            listOf("cpu_temp", "cpu_util", "cpu_freq", "cpu_cluster"),
-        )
-        rtssRow("soc", "SOC", Color.parseColor("#59BCFF"), listOf("soc_temp", "hottest"))
-        rtssRow(
-            "bat", "BAT", Color.parseColor("#FFD166"),
-            listOf("bat_temp", "bat_percent", "bat_power", "bat_current"),
-        )
-        rtssRow("ram", "RAM", Color.parseColor("#FF7AD9"), listOf("ram_used", "ram_avail", "ram_percent"))
-        rtssRow("swap", "SWP", Color.parseColor("#FF7AD9"), listOf("swap_used"))
+        addMetricRows(column, cfg, rtss = true)
         if (cfg.fpsEnabled) {
             rtssRow(
                 "fps", "FPS", Color.parseColor("#FF7A7A"),

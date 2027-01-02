@@ -31,7 +31,29 @@ data class OverlayConfig(
     val posYpx: Int = 0,
     val expanded: Boolean = true,
     val metrics: Set<String> = DEFAULT_METRICS,
+    val metricOrder: List<String> = emptyList(),
 ) {
+    /** An empty saved order preserves each style's original layout. */
+    fun orderedMetricKeys(): List<String> {
+        val defaults = if (style == "rtss") {
+            ALL_METRIC_KEYS.filter { it.startsWith("gpu_") || it == "npu_temp" } +
+                ALL_METRIC_KEYS.filterNot { it.startsWith("gpu_") || it == "npu_temp" }
+        } else ALL_METRIC_KEYS
+        return (metricOrder.filter { it in ALL_METRIC_KEYS } + defaults).distinct()
+    }
+
+    /** Repeated hardware groups remain separate when the user splits them. */
+    fun metricRows(): List<List<String>> {
+        val rows = mutableListOf<MutableList<String>>()
+        for (key in orderedMetricKeys().filter { it in metrics }) {
+            if (rows.isEmpty() || metricGroup(rows.last().first()) != metricGroup(key)) {
+                rows.add(mutableListOf())
+            }
+            rows.last().add(key)
+        }
+        return rows
+    }
+
     /** Everything that changes the view hierarchy (position/interval do not). */
     fun hierarchySignature(): String = listOf(
         style,
@@ -46,6 +68,7 @@ data class OverlayConfig(
         chartSeconds,
         expanded,
         metrics.sorted().joinToString(","),
+        metricOrder.joinToString(","),
     ).joinToString("|")
 
     fun toMap(): Map<String, Any> = mapOf(
@@ -65,6 +88,7 @@ data class OverlayConfig(
         "posYpx" to posYpx,
         "expanded" to expanded,
         "metrics" to metrics.toList(),
+        "metricOrder" to metricOrder,
     )
 
     companion object {
@@ -88,6 +112,13 @@ data class OverlayConfig(
             "bat_temp", "bat_percent", "bat_power", "bat_current",
             "ram_used", "ram_avail", "ram_percent", "swap_used",
         )
+
+        fun metricGroup(key: String): String =
+            if (key == "hottest") "soc" else key.substringBefore('_')
+
+        fun sanitizeMetricOrder(value: Any?): List<String> =
+            (value as? List<*>)?.filterIsInstance<String>()
+                ?.filter { it in ALL_METRIC_KEYS }?.distinct() ?: emptyList()
 
         /** Fresh-install defaults: the spec example set, minus the extras. */
         val DEFAULT_METRICS: Set<String> = setOf(
@@ -188,6 +219,7 @@ data class OverlayConfig(
                 posYpx = (raw["posYpx"] as? Number)?.toInt()?.coerceAtLeast(0) ?: 0,
                 expanded = boolAt("expanded", true),
                 metrics = metrics,
+                metricOrder = sanitizeMetricOrder(raw["metricOrder"]),
             )
         }
     }
@@ -232,6 +264,9 @@ object OverlayConfigStore {
                 posXpx = store.getInt("o_pos_x", 0).coerceAtLeast(0),
                 posYpx = store.getInt("o_pos_y", 0).coerceAtLeast(0),
                 expanded = store.getBoolean("o_expanded", true),
+                metricOrder = OverlayConfig.sanitizeMetricOrder(
+                    store.getString("o_metric_order", null)?.split(','),
+                ),
                 metrics = store.getStringSet("o_metrics", null)
                     ?.filter { it in OverlayConfig.ALL_METRIC_KEYS }
                     ?.toSet()
@@ -265,6 +300,7 @@ object OverlayConfigStore {
             .putInt("o_pos_y", config.posYpx)
             .putBoolean("o_expanded", config.expanded)
             .putStringSet("o_metrics", config.metrics)
+            .putString("o_metric_order", config.metricOrder.joinToString(","))
             // Keep the legacy key in step so an older build still honours
             // the coarse version of the same choice.
             .putStringSet(KEY_LEGACY_METRICS, OverlayConfig.toLegacy(config))

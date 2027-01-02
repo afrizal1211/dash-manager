@@ -202,6 +202,13 @@ snap to an edge; tap to toggle compact/expanded
 view or double-tap to open the app. Temporary hide keeps the service running.
 Existing overlay metric choices migrate when the new settings are saved.
 
+In the **Metrics** tab, drag a metric's handle or tap it for **Move up**,
+**Move down**, **Move to top**, and **Move to bottom**. The order saves after
+each move and applies to Default, RTSS, and Chart. Disabled metrics retain
+their positions. **Reset metric order** restores each style's original order
+without changing metric visibility. FPS retains its style-specific header or
+row; only hardware telemetry is reordered.
+
 Settings distinguish the saved preference, permission, running service, and
 attached window. Disabling the overlay prevents sticky restart from reviving it.
 Sampling requests do not overlap; responses for changed settings are discarded.

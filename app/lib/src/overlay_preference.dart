@@ -94,6 +94,9 @@ final List<String> overlayMetricKeys = [
     for (final (key, _, _) in entries) key,
 ];
 
+String overlayMetricGroup(String key) =>
+    key == 'hottest' ? 'soc' : key.split('_').first;
+
 /// What the overlay can show, in display order, with a label.
 ///
 /// Kept for callers of the old coarse picker; the settings UI uses
@@ -163,6 +166,7 @@ class OverlayConfig {
     this.posYpx = 0,
     this.expanded = true,
     this.metrics = defaultMetrics,
+    this.metricOrder = const [],
   });
 
   /// Fresh-install default metrics (mirrors the Kotlin store).
@@ -198,6 +202,38 @@ class OverlayConfig {
   final int posYpx;
   final bool expanded;
   final Set<String> metrics;
+  final List<String> metricOrder;
+
+  /// An empty saved order preserves the original layout of each style.
+  List<String> get orderedMetricKeys {
+    final defaults = style == 'rtss'
+        ? [
+            ...overlayMetricKeys.where((key) => key.startsWith('gpu_')),
+            'npu_temp',
+            ...overlayMetricKeys.where(
+              (key) => !key.startsWith('gpu_') && key != 'npu_temp',
+            ),
+          ]
+        : overlayMetricKeys;
+    return {
+      ...metricOrder.where(overlayMetricKeys.contains),
+      ...defaults,
+    }.toList();
+  }
+
+  /// Combine only adjacent metrics from the same hardware group.
+  List<List<String>> get metricRows {
+    final rows = <List<String>>[];
+    for (final key in orderedMetricKeys.where(metrics.contains)) {
+      if (rows.isEmpty ||
+          overlayMetricGroup(rows.last.first) != overlayMetricGroup(key)) {
+        rows.add([]);
+      }
+      rows.last.add(key);
+    }
+    return rows;
+  }
+
   final int textScalePercent;
   final int backgroundOpacityPercent;
 
@@ -218,6 +254,7 @@ class OverlayConfig {
     int? posYpx,
     bool? expanded,
     Set<String>? metrics,
+    List<String>? metricOrder,
   }) => OverlayConfig(
     style: style ?? this.style,
     fpsEnabled: fpsEnabled ?? this.fpsEnabled,
@@ -236,6 +273,7 @@ class OverlayConfig {
     posYpx: posYpx ?? this.posYpx,
     expanded: expanded ?? this.expanded,
     metrics: metrics ?? this.metrics,
+    metricOrder: metricOrder ?? this.metricOrder,
   );
 
   Map<String, Object?> toMap() => {
@@ -255,6 +293,7 @@ class OverlayConfig {
     'posYpx': posYpx,
     'expanded': expanded,
     'metrics': metrics.toList(),
+    'metricOrder': metricOrder,
   };
 
   static final _colorPattern = RegExp(r'^#[0-9A-Fa-f]{6}$');
@@ -324,6 +363,13 @@ class OverlayConfig {
                 .where(overlayMetricKeys.contains)
                 .toSet()
           : defaultMetrics,
+      metricOrder: raw['metricOrder'] is List
+          ? (raw['metricOrder'] as List)
+                .whereType<String>()
+                .where(overlayMetricKeys.contains)
+                .toSet()
+                .toList()
+          : const [],
     );
   }
 
@@ -357,6 +403,10 @@ class OverlayConfig {
       other.posXpx == posXpx &&
       other.posYpx == posYpx &&
       other.expanded == expanded &&
+      other.metricOrder.length == metricOrder.length &&
+      Iterable<int>.generate(
+        metricOrder.length,
+      ).every((index) => other.metricOrder[index] == metricOrder[index]) &&
       other.metrics.length == metrics.length &&
       other.metrics.containsAll(metrics);
 
@@ -377,6 +427,7 @@ class OverlayConfig {
     posXpx,
     posYpx,
     expanded,
+    Object.hashAll(metricOrder),
     Object.hashAllUnordered(metrics),
   ]);
 }

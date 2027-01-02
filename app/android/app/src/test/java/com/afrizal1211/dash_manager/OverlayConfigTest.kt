@@ -13,6 +13,34 @@ import org.junit.Test
  */
 class OverlayConfigTest {
     @Test
+    fun metricOrderRetainsStyleDefaultsAndNormalizesChannelData() {
+        val old = OverlayConfig.fromMap(emptyMap<String, Any>())
+        assertTrue(old.metricOrder.isEmpty())
+        assertEquals(OverlayConfig.ALL_METRIC_KEYS, old.orderedMetricKeys())
+        assertEquals(listOf("gpu_temp", "gpu_util", "gpu_freq", "npu_temp", "cpu_temp"),
+            old.copy(style = "rtss").orderedMetricKeys().take(5))
+        val custom = OverlayConfig.fromMap(mapOf(
+            "metricOrder" to listOf("bat_percent", "cpu_freq", "gpu_util", "cpu_temp", "cpu_temp", 7, "invalid"),
+            "metrics" to listOf("bat_percent", "cpu_temp", "gpu_util", "cpu_freq"),
+        ))
+        assertEquals(listOf("bat_percent", "cpu_freq", "gpu_util", "cpu_temp"), custom.metricOrder)
+        assertEquals(custom, OverlayConfig.fromMap(custom.toMap()))
+        assertEquals(OverlayConfig.ALL_METRIC_KEYS.size, custom.orderedMetricKeys().size)
+        for (style in OverlayConfig.STYLES) {
+            assertEquals(listOf(listOf("bat_percent"), listOf("cpu_freq"), listOf("gpu_util"), listOf("cpu_temp")),
+                custom.copy(style = style).metricRows())
+        }
+        val reversed = custom.copy(metricOrder = custom.metricOrder.reversed())
+        assertFalse(custom.hierarchySignature() == reversed.hierarchySignature())
+        assertFalse(custom == reversed)
+        assertEquals(custom.metricOrder, custom.copy(metrics = emptySet()).metricOrder)
+        assertTrue(custom.copy(metrics = emptySet()).metricRows().isEmpty())
+        assertEquals(emptyList<String>(), OverlayConfig.fromMap(mapOf("metricOrder" to "invalid")).metricOrder)
+        val grouped = custom.copy(metricOrder = listOf("hottest", "soc_temp"), metrics = setOf("hottest", "soc_temp"))
+        assertEquals(listOf(listOf("hottest", "soc_temp")), grouped.metricRows())
+    }
+
+    @Test
     fun historyRetainsGapsButResetsForDifferentPackagesAndSources() {
         val history = OverlayHistory()
         history.add("com.game", "root", 120.4, 3, true)

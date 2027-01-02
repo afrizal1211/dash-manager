@@ -3833,6 +3833,189 @@ void main() {
     }
   });
 
+  test(
+    'overlay metric order preserves defaults and rejects unknown entries',
+    () {
+      final old = OverlayConfig.fromMap({});
+      expect(old.metricOrder, isEmpty);
+      expect(old.orderedMetricKeys, overlayMetricKeys);
+      expect(old.copyWith(style: 'rtss').orderedMetricKeys.take(5), [
+        'gpu_temp',
+        'gpu_util',
+        'gpu_freq',
+        'npu_temp',
+        'cpu_temp',
+      ]);
+      final config = OverlayConfig.fromMap({
+        'metricOrder': [
+          'bat_percent',
+          'cpu_freq',
+          'gpu_util',
+          'cpu_temp',
+          'cpu_temp',
+          7,
+          'invalid',
+        ],
+        'metrics': ['bat_percent', 'cpu_temp', 'gpu_util', 'cpu_freq'],
+      });
+      expect(config.metricOrder, [
+        'bat_percent',
+        'cpu_freq',
+        'gpu_util',
+        'cpu_temp',
+      ]);
+      expect(OverlayConfig.fromMap(config.toMap()), config);
+      expect(OverlayConfig.fromMap(config.toMap()).hashCode, config.hashCode);
+      expect(config.orderedMetricKeys.length, overlayMetricKeys.length);
+      for (final style in ['default', 'rtss', 'chart']) {
+        expect(config.copyWith(style: style).metricRows, [
+          ['bat_percent'],
+          ['cpu_freq'],
+          ['gpu_util'],
+          ['cpu_temp'],
+        ]);
+      }
+      final reversed = config.copyWith(
+        metricOrder: config.metricOrder.reversed.toList(),
+      );
+      expect(reversed, isNot(config));
+      expect(reversed.hashCode, isNot(config.hashCode));
+      expect(config.copyWith(metrics: {}).metricOrder, config.metricOrder);
+      expect(config.copyWith(metrics: {}).metricRows, isEmpty);
+      expect(
+        OverlayConfig.fromMap({'metricOrder': 'invalid'}).metricOrder,
+        isEmpty,
+      );
+      expect(
+        config
+            .copyWith(
+              metricOrder: ['hottest', 'soc_temp'],
+              metrics: {'hottest', 'soc_temp'},
+            )
+            .metricRows,
+        [
+          ['hottest', 'soc_temp'],
+        ],
+      );
+    },
+  );
+
+  testWidgets('overlay previews honor custom metric order in every style', (
+    tester,
+  ) async {
+    for (final style in ['default', 'rtss', 'chart']) {
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: OverlayPreview(
+              config: OverlayConfig(
+                style: style,
+                metrics: const {
+                  'bat_percent',
+                  'cpu_freq',
+                  'gpu_util',
+                  'cpu_temp',
+                },
+                metricOrder: const [
+                  'bat_percent',
+                  'cpu_freq',
+                  'gpu_util',
+                  'cpu_temp',
+                ],
+              ),
+            ),
+          ),
+        ),
+      );
+      final positions = [
+        for (final text in ['85%', '1800MHz', '45%', '42°C'])
+          tester.getTopLeft(find.text(text).first).dy,
+      ];
+      expect(positions, orderedEquals([...positions]..sort()));
+      expect(positions.toSet(), hasLength(4));
+      expect(tester.takeException(), isNull);
+    }
+  });
+
+  testWidgets(
+    'overlay metric drag persists order and reset preserves visibility',
+    (tester) async {
+      tester.view.physicalSize = const Size(320, 1800);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      final saved = <String, Object?>{};
+      final calls = await mockOverlay(tester, configOut: saved);
+      await tester.pumpWidget(
+        const MaterialApp(
+          home: Scaffold(body: SingleChildScrollView(child: OverlayCard())),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Metrics'));
+      await tester.pumpAndSettle();
+      final first = find.byKey(const ValueKey('overlay-metric-cpu_temp'));
+      final second = find.byKey(const ValueKey('overlay-metric-cpu_util'));
+      await tester.ensureVisible(first);
+      await tester.pumpAndSettle();
+      final handle = find.descendant(
+        of: second,
+        matching: find.byType(ReorderableDragStartListener),
+      );
+      final gesture = await tester.startGesture(tester.getCenter(handle));
+      await tester.pump(const Duration(milliseconds: 100));
+      await gesture.moveBy(const Offset(0, -20));
+      await tester.pump();
+      await gesture.moveBy(const Offset(0, -70));
+      await tester.pump();
+      await gesture.moveBy(const Offset(0, -70));
+      await tester.pump(const Duration(milliseconds: 400));
+      await gesture.up();
+      await tester.pumpAndSettle();
+      expect((saved['metricOrder'] as List).take(2), ['cpu_util', 'cpu_temp']);
+      expect(calls.where((call) => call == 'config'), hasLength(1));
+      final metrics = Set<String>.from(saved['metrics'] as List);
+      final tile = find.widgetWithText(CheckboxListTile, 'CPU utilization');
+      await tester.tap(tile);
+      await tester.pumpAndSettle();
+      expect(saved['metrics'], isNot(contains('cpu_util')));
+      expect((saved['metricOrder'] as List).first, 'cpu_util');
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      await tester.pumpAndSettle();
+      expect(
+        tester
+            .widget<OverlayPreview>(find.byType(OverlayPreview))
+            .config
+            .metricOrder
+            .first,
+        'cpu_util',
+      );
+      await tester.tap(tile);
+      await tester.pumpAndSettle();
+      expect(Set<String>.from(saved['metrics'] as List), metrics);
+      await tester.ensureVisible(find.text('Reset metric order'));
+      await tester.tap(find.text('Reset metric order'));
+      await tester.pumpAndSettle();
+      expect(saved['metricOrder'], isEmpty);
+      expect(Set<String>.from(saved['metrics'] as List), metrics);
+      final move = find.byTooltip('Move CPU temperature');
+      await tester.ensureVisible(move);
+      await tester.tap(move);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Move to bottom'));
+      await tester.pumpAndSettle();
+      expect((saved['metricOrder'] as List).last, 'cpu_temp');
+      await tester.ensureVisible(move);
+      await tester.tap(move);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Move to top'));
+      await tester.pumpAndSettle();
+      expect((saved['metricOrder'] as List).first, 'cpu_temp');
+      expect(Set<String>.from(saved['metrics'] as List), metrics);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
   test('overlay appearance defaults and percentages round trip safely', () {
     final old = OverlayConfig.fromMap({});
     expect(old.textScalePercent, 100);

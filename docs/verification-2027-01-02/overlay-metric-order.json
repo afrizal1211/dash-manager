@@ -1,0 +1,149 @@
+{
+  "date": "2027-01-02",
+  "milestone": "M5",
+  "feature": "Persistent overlay metric ordering",
+  "device": {
+    "soc": "MT6991",
+    "androidApi": 37,
+    "rootAccess": true
+  },
+  "installedApkSha256": "b901f1ce03385ae09c3810a8ac379885aad51c5bb9eac9760830e32c1d50ac21",
+  "validation": {
+    "flutterTestsPassed": 195,
+    "androidJvmTestsPassed": 21,
+    "flutterAnalysis": "No issues found",
+    "arm64ReleaseBuild": "passed",
+    "finalInstalledApkMatchesBuild": true,
+    "finalCopyAndMoveResetSmoke": "passed"
+  },
+  "buildLimits": {
+    "memoryMaxGiB": 4,
+    "memoryHighGiB": 3,
+    "cpuQuotaPercent": 200,
+    "maxWorkers": 2,
+    "heavyTasksSequential": true,
+    "nice": 15,
+    "ioniceClass": 3
+  },
+  "deviceChecks": {
+    "deviceHandleDrag": true,
+    "moveMenu": true,
+    "processRestartPersistence": true,
+    "allThreeStyleOrderVisuallyVerified": true,
+    "toggleKeepsOrder": true,
+    "resetKeepsVisibility": true,
+    "backendUnchanged": true
+  },
+  "verifiedCustomOrderPrefix": [
+    "cpu_util",
+    "bat_temp",
+    "gpu_util"
+  ],
+  "windowBounds": {
+    "default": {
+      "parent": [
+        0,
+        152,
+        1280,
+        2715
+      ],
+      "frame": [
+        592,
+        499,
+        950,
+        805
+      ]
+    },
+    "rtss": {
+      "parent": [
+        0,
+        152,
+        1280,
+        2715
+      ],
+      "frame": [
+        592,
+        499,
+        964,
+        850
+      ]
+    },
+    "chart": {
+      "parent": [
+        0,
+        152,
+        1280,
+        2715
+      ],
+      "frame": [
+        592,
+        499,
+        1270,
+        1207
+      ]
+    },
+    "chart-drag": {
+      "parent": [
+        0,
+        152,
+        1280,
+        2715
+      ],
+      "frame": [
+        23,
+        1984,
+        701,
+        2692
+      ]
+    },
+    "chart-landscape": {
+      "parent": [
+        152,
+        152,
+        2772,
+        1223
+      ],
+      "frame": [
+        175,
+        515,
+        853,
+        1223
+      ]
+    },
+    "chart-portrait": {
+      "parent": [
+        0,
+        152,
+        1280,
+        2715
+      ],
+      "frame": [
+        23,
+        1984,
+        701,
+        2692
+      ]
+    }
+  },
+  "restoration": {
+    "testModifiedRotationRestored": true,
+    "newerOverlayPreferencesPreservedExactly": true,
+    "accessibilityEnabledAndBound": true,
+    "kernelSettingsUnchanged": true,
+    "profilesUnchanged": true,
+    "gamingConfigurationAndHistoryUnchanged": true,
+    "overlayOff": true,
+    "recordingInactive": true
+  },
+  "notes": [
+    "Native style and rotation checks preceded a copy-only APK rebuild. The installed final APK passed move, save, reset and help-text checks.",
+    "Five existing sessions were retained. No game was launched and no recording was started.",
+    "FPS remained unavailable over Settings.",
+    "Newer overlay position preferences were preserved when completing restoration."
+  ],
+  "limitations": [
+    "No sustained gameplay or battery, CPU and memory overhead benchmark.",
+    "Graphics API attribution remains unverified.",
+    "Floating control bubble, remaining appearance controls and full overlay theme review remain open."
+  ]
+}

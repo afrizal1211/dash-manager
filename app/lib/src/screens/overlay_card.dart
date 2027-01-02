@@ -4,6 +4,7 @@
 library;
 
 import 'package:flutter/material.dart';
+import 'package:flutter/semantics.dart';
 
 import '../overlay_preference.dart';
 import '../ui.dart';
@@ -297,36 +298,109 @@ class _OverlayCardState extends State<OverlayCard> with WidgetsBindingObserver {
     );
   }
 
+  void _reorderMetric(int oldIndex, int newIndex) {
+    final order = _config.orderedMetricKeys;
+    if (oldIndex == newIndex) return;
+    order.insert(newIndex, order.removeAt(oldIndex));
+    _apply(_config.copyWith(metricOrder: order));
+  }
+
   Widget _metricsTab() {
-    final palette = DashPalette.of(context);
+    final order = _config.orderedMetricKeys;
+    final entries = {
+      for (final (_, metrics) in overlayMetricGroups)
+        for (final entry in metrics) entry.$1: entry,
+    };
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        for (final (category, entries) in overlayMetricGroups) ...[
-          Padding(
-            padding: const EdgeInsets.only(top: 8, bottom: 2),
-            child: Text(
-              category.toUpperCase(),
-              style: TextStyle(
-                color: palette.muted,
-                fontSize: 11,
-                fontWeight: FontWeight.w700,
-                letterSpacing: 0.6,
-              ),
-            ),
+        const Text(
+          'Drag handles or tap them for move actions. Disabled metrics keep their '
+          'positions. FPS keeps its style position.',
+        ),
+        Align(
+          alignment: Alignment.centerLeft,
+          child: TextButton.icon(
+            onPressed: _loaded && _config.metricOrder.isNotEmpty
+                ? () => _apply(_config.copyWith(metricOrder: const []))
+                : null,
+            icon: const Icon(Icons.restart_alt, size: 18),
+            label: const Text('Reset metric order'),
           ),
-          for (final (key, label, help) in entries)
-            CheckboxListTile(
-              contentPadding: EdgeInsets.zero,
-              dense: true,
-              title: Text(label),
-              subtitle: Text(help),
-              value: _config.metrics.contains(key),
-              onChanged: _loaded
-                  ? (value) => _toggleMetric(key, value ?? false)
-                  : null,
-            ),
-        ],
+        ),
+        ReorderableListView.builder(
+          key: const ValueKey('overlay-metric-order'),
+          shrinkWrap: true,
+          physics: const NeverScrollableScrollPhysics(),
+          buildDefaultDragHandles: false,
+          itemCount: order.length,
+          onReorderItem: _reorderMetric,
+          itemBuilder: (context, index) {
+            final key = order[index];
+            final (_, label, help) = entries[key]!;
+            return Row(
+              key: ValueKey('overlay-metric-$key'),
+              children: [
+                Expanded(
+                  child: CheckboxListTile(
+                    contentPadding: EdgeInsets.zero,
+                    dense: true,
+                    controlAffinity: ListTileControlAffinity.leading,
+                    title: Text(label),
+                    subtitle: Text(help),
+                    value: _config.metrics.contains(key),
+                    onChanged: _loaded
+                        ? (value) => _toggleMetric(key, value ?? false)
+                        : null,
+                  ),
+                ),
+                Semantics(
+                  label: 'Reorder $label',
+                  customSemanticsActions: {
+                    if (_loaded && index > 0)
+                      const CustomSemanticsAction(label: 'Move up'): () =>
+                          _reorderMetric(index, index - 1),
+                    if (_loaded && index < order.length - 1)
+                      const CustomSemanticsAction(label: 'Move down'): () =>
+                          _reorderMetric(index, index + 1),
+                  },
+                  child: ReorderableDragStartListener(
+                    index: index,
+                    enabled: _loaded,
+                    child: PopupMenuButton<int>(
+                      tooltip: 'Move $label',
+                      enabled: _loaded,
+                      icon: const Icon(Icons.drag_handle),
+                      onSelected: (target) => _reorderMetric(index, target),
+                      itemBuilder: (_) => [
+                        PopupMenuItem(
+                          value: 0,
+                          enabled: index > 0,
+                          child: const Text('Move to top'),
+                        ),
+                        PopupMenuItem(
+                          value: index - 1,
+                          enabled: index > 0,
+                          child: const Text('Move up'),
+                        ),
+                        PopupMenuItem(
+                          value: index + 1,
+                          enabled: index < order.length - 1,
+                          child: const Text('Move down'),
+                        ),
+                        PopupMenuItem(
+                          value: order.length - 1,
+                          enabled: index < order.length - 1,
+                          child: const Text('Move to bottom'),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ],
+            );
+          },
+        ),
       ],
     );
   }
@@ -672,30 +746,32 @@ class OverlayPreview extends StatelessWidget {
               ],
             ),
           ),
-        ?_line('CPU', _cyan, const [
-          'cpu_temp',
-          'cpu_util',
-          'cpu_freq',
-          'cpu_cluster',
-        ]),
-        ?_line('GPU', _cyan, const ['gpu_temp', 'gpu_util', 'gpu_freq']),
-        ?_line('NPU', _cyan, const ['npu_temp']),
-        ?_line('SOC', _cyan, const ['soc_temp', 'hottest']),
-        ?_line('BAT', _cyan, const [
-          'bat_temp',
-          'bat_percent',
-          'bat_power',
-          'bat_current',
-        ]),
-        ?_line('RAM', _cyan, const ['ram_used', 'ram_avail', 'ram_percent']),
-        ?_line('SWP', _cyan, const ['swap_used']),
+        ..._metricLines(),
       ],
     );
   }
 
+  List<Widget> _metricLines({bool rtss = false}) => [
+    for (final keys in config.metricRows)
+      _line(
+        overlayMetricGroup(keys.first) == 'swap'
+            ? 'SWP'
+            : overlayMetricGroup(keys.first).toUpperCase(),
+        rtss
+            ? switch (overlayMetricGroup(keys.first)) {
+                'gpu' => const Color(0xFF7CE38B),
+                'npu' => const Color(0xFFC39BFF),
+                'bat' => const Color(0xFFFFD166),
+                'ram' || 'swap' => const Color(0xFFFF7AD9),
+                _ => const Color(0xFF59BCFF),
+              }
+            : _cyan,
+        keys,
+        fixedLabel: rtss,
+      )!,
+  ];
+
   Widget _rtss() {
-    Widget? row(String label, Color colour, List<String> keys) =>
-        _line(label, colour, keys, fixedLabel: true);
     final fpsRow = config.fpsEnabled
         ? Padding(
             padding: const EdgeInsets.symmetric(vertical: 1),
@@ -733,31 +809,7 @@ class OverlayPreview extends StatelessWidget {
             ),
           ),
         ),
-        ?row('GPU', const Color(0xFF7CE38B), const [
-          'gpu_temp',
-          'gpu_util',
-          'gpu_freq',
-        ]),
-        ?row('NPU', const Color(0xFFC39BFF), const ['npu_temp']),
-        ?row('CPU', const Color(0xFF59BCFF), const [
-          'cpu_temp',
-          'cpu_util',
-          'cpu_freq',
-          'cpu_cluster',
-        ]),
-        ?row('SOC', const Color(0xFF59BCFF), const ['soc_temp', 'hottest']),
-        ?row('BAT', const Color(0xFFFFD166), const [
-          'bat_temp',
-          'bat_percent',
-          'bat_power',
-          'bat_current',
-        ]),
-        ?row('RAM', const Color(0xFFFF7AD9), const [
-          'ram_used',
-          'ram_avail',
-          'ram_percent',
-        ]),
-        ?row('SWP', const Color(0xFFFF7AD9), const ['swap_used']),
+        ..._metricLines(rtss: true),
         ?fpsRow,
       ],
     );

@@ -78,19 +78,21 @@ measured overhead, unresolved limitations, and evidence in the final report.
 
 ## Current status
 
-The latest M5 checkpoint adds overlay text size, background opacity, and a live
-Style preview. All three native styles retain their measurement source and
+The latest M5 checkpoint adds persistent metric ordering with drag handles,
+move actions, and a reset that preserves metric visibility. It follows the
+overlay text size, background opacity, and live Style preview checkpoint.
+All three native styles retain their measurement source and
 measured bounds. The preceding M4 integration covers root presentation FPS,
 recordings, source-filtered history, analytics, and JSON export. Games owns the
 persisted overlay/recording source; Monitor retains its independent selector.
 Shizuku is outside the requested scope.
 
-Current validation passes 192 Flutter tests, 20 Android JVM tests, Flutter
+Current validation passes 195 Flutter tests, 21 Android JVM tests, Flutter
 analysis, and an ARM64 release build. Live MT6991 checks cover appearance
 persistence, resizing, dragging, rotation, collapse, expansion, and restoration.
 The unchanged Rust backend passed 153 tests and Clippy at the preceding
 [integration checkpoint](#m4-root-overlay-and-recording-integration--2027-01-02).
-See the [appearance checkpoint](#m5-overlay-appearance--2027-01-02) for current
+See the [metric ordering checkpoint](#m5-overlay-metric-ordering--2027-01-02) for current
 evidence. Remaining M5 controls and M7 extended overhead/QA still require work;
 reliable graphics API attribution remains unverified.
 
@@ -1090,3 +1092,51 @@ These are appearance checks, not sustained gaming or overhead benchmarks.
 Metric reordering, floating bubble behavior, remaining appearance controls and
 full overlay theme review remain within M5. M7 extended battery, CPU, memory,
 and regression acceptance also remain open.
+
+### M5 overlay metric ordering — 2027-01-02
+
+The Metrics tab now supports dragging a metric's handle or tapping it for
+Move up, Move down, Move to top, and Move to bottom. Each move saves once.
+Disabled metrics keep their positions, and Reset metric order restores the
+original order for the selected style without changing metric visibility.
+Accessible move actions are available on each handle. The list and move menu
+also pass the 320-pixel-wide widget check.
+
+The additive metricOrder setting is independent of the enabled metric set.
+Old configurations retain each style's original layout until the user reorders
+metrics. Unknown keys, duplicate keys, and invalid channel types are discarded.
+Adjacent metrics from the same hardware group share a row; moving another
+metric between them keeps those rows separate. Preview and Android use this
+same ordering rule in Default, RTSS, and Chart. FPS and Chart gauges retain
+their existing style positions. The existing measurement provider, hardware
+sampling, gaming recorder, and kernel controls are unchanged.
+
+Validation passes 195 Flutter tests, 21 Android JVM tests, Flutter analysis,
+and the ARM64 release build. The regression checks cover migration defaults,
+round trips, invalid data, style defaults, split hardware rows, drag gestures,
+move menus, restart/reload, visibility, reset, and all three previews. Heavy
+checks ran sequentially with a 4 GiB memory cap, 3 GiB memory pressure limit,
+CPU quota of 200%, two workers, and low scheduling priority.
+
+On the rooted MT6991 device, dragging GPU utilization ahead of GPU temperature
+persists correctly. Move to top then puts CPU utilization, battery temperature,
+and GPU utilization first. The order survives process restart and style changes.
+All three native styles display that sequence, and the Chart overlay remains
+inside the available window bounds after dragging and portrait/landscape
+rotation. Disabling and re-enabling a metric retains its position. Reset clears
+only the custom order. No game or new recording was started; the FPS counter
+correctly remained unavailable over Settings.
+
+Test-modified rotation settings are restored. Newer overlay preferences are
+preserved rather than overwritten with an earlier test snapshot. Accessibility
+remains enabled and bound; profiles, gaming history/configuration, and kernel
+settings match the baseline. The release APK remains installed.
+The [native style captures](verification-2027-01-02/overlay-metric-order-styles.jpg)
+show actual device readings; translucent backgrounds retain underlying app text.
+The [sanitized verification data](verification-2027-01-02/overlay-metric-order.json)
+records bounds, checks, restoration, and the installed APK hash.
+
+The floating control bubble, remaining appearance controls, full overlay theme
+review, and M7 extended battery/CPU/memory regression acceptance remain open.
+These checks do not establish sustained gameplay performance or graphics API
+attribution.
