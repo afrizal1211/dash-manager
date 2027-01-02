@@ -176,6 +176,13 @@ measurement source and daemon-read age; FPSGO does not expose frame timestamps.
 These scheduler rates are not measured presentation timing. Missing sensors
 remain unavailable.
 
+Expand **Monitor → Application callbacks** for optional Choreographer diagnostics
+inside Dash Manager. This reports callback cadence and mean callback interval,
+not game FPS, presentation timing, or rendering time. Sampling starts only when
+expanded and stops when collapsed, covered by another route, hidden by another
+tab, or paused. Callback readings never feed gaming overlays or session history.
+Enabling the diagnostic requests frame callbacks and can increase display work.
+
 Hardware monitoring, overlays, and session recording share one on-demand daemon
 snapshot per second. CPU utilization uses counter differences between fresh
 snapshots. The first read, missing counters, and gaps longer than five seconds

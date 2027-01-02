@@ -749,3 +749,55 @@ the blocking and duplicate hardware-sampling issue. M4 still requires
 Choreographer application callback measurement and SurfaceFlinger/Shizuku
 feasibility checks. Presentation timing, graphics API detection, and M7 battery
 acceptance remain unverified.
+
+### M4 application callback diagnostics — 2027-01-02
+
+Monitor now includes an opt-in **Application callbacks** panel. A small native
+Choreographer provider measures callback cadence and mean callback interval in
+Dash Manager's activity. The panel identifies its source and sample age. These
+readings are not game FPS, presented-frame measurements, rendering durations,
+or graphics API detection. They never enter FPSGO measurements, gaming overlays,
+or recorded sessions. Requesting callbacks can increase display work, so the
+panel is collapsed by default.
+
+Callbacks start only while the panel is expanded, Monitor is selected, its
+route is current, and the application is resumed. Collapse, tab/route changes,
+activity pause, engine cleanup, and destruction stop sampling. Resume begins a
+new window; the first callback is a baseline, not a counted interval. Reversed
+timestamps and gaps above five seconds reset that baseline. Missing native
+support, invalid values, stale samples, and late responses remain explicit or
+unavailable. Flutter polls aggregated results once per second rather than
+sending a platform message for every callback.
+
+Validation:
+
+- Flutter analyzer passes. The full 181-test Flutter suite passed, followed by
+  four focused callback tests after adding the missing-provider/layout case.
+- All 16 Android JVM tests pass through `:app:testDebugUnitTest`. Two new tests
+  cover interval counting, consecutive windows, reset, clock reversal, and long
+  gaps. The project does not expose `:app:testReleaseUnitTest`.
+- Widget tests cover opt-in activation, tab/route/lifecycle cancellation, stale
+  and invalid data, source separation, late responses, provider failures, and
+  320 logical pixel layouts in light and dark themes.
+- The ARM64 release APK builds and installs on the rooted MT6991. Heavy checks
+  ran sequentially with a 4 GB memory limit, 3 GB memory pressure threshold,
+  CPU quota of 200%, and two build workers. Gradle was stopped afterward.
+- The device panel reports 120.4 callbacks/s and an 8.31 ms mean interval in the
+  [captured view](verification-2027-01-02/app-callbacks.jpg). Another reading
+  after changing tabs reports 119.4 callbacks/s and 8.37 ms. Returning from Home
+  restores fresh readings; collapsing hides the readings. These observations
+  do not establish game FPS or battery overhead.
+- Hardware settings, per-app profile contents and file hash, gaming
+  configuration, historical sessions, and native preferences match the saved
+  baseline. Recording remains inactive, no kernel controls are owned, and
+  Accessibility access remains enabled.
+
+One UIAutomator dump could not reach idle while callbacks were active and
+returned the old XML file. Direct screenshots were inspected instead; that
+cached dump is not evidence of panel state.
+
+The implementation follows Android's documented
+[one-shot frame callback and removal lifecycle](https://developer.android.com/reference/android/view/Choreographer).
+M4 remains in progress: SurfaceFlinger/Shizuku access and measurement feasibility,
+presentation timing, and supported graphics API detection still need work. M7
+battery and long-running overhead acceptance remain open.

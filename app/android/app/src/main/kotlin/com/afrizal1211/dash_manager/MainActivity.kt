@@ -15,6 +15,7 @@ class MainActivity : FlutterActivity() {
     private val appsWorker = Executors.newSingleThreadExecutor()
     private val gaming by lazy { GamingChannel(this, appsWorker) }
     private var foregroundSink: EventChannel.EventSink? = null
+    private val appFrames = AppFrameSampler()
   private val prefs by lazy { getSharedPreferences("dash_manager", MODE_PRIVATE) }
     private val foregroundListener: (String) -> Unit = { packageName ->
         runOnUiThread { foregroundSink?.success(packageName) }
@@ -23,6 +24,16 @@ class MainActivity : FlutterActivity() {
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
         val messenger = flutterEngine.dartExecutor.binaryMessenger
+
+        MethodChannel(messenger, "dash_manager/app_frames")
+            .setMethodCallHandler { call, result ->
+                when (call.method) {
+                    "start" -> { appFrames.request(true); result.success(null) }
+                    "stop" -> { appFrames.request(false); result.success(null) }
+                    "read" -> result.success(appFrames.snapshot())
+                    else -> result.notImplemented()
+                }
+            }
 
         MethodChannel(messenger, "dash_manager/daemon")
             .setMethodCallHandler { call, result ->
@@ -176,7 +187,23 @@ class MainActivity : FlutterActivity() {
         }
     }
 
+    override fun cleanUpFlutterEngine(flutterEngine: FlutterEngine) {
+        appFrames.request(false)
+        super.cleanUpFlutterEngine(flutterEngine)
+    }
+
+    override fun onResume() {
+        super.onResume()
+        appFrames.resume(true)
+    }
+
+    override fun onPause() {
+        appFrames.resume(false)
+        super.onPause()
+    }
+
     override fun onDestroy() {
+        appFrames.request(false)
         gaming.destroy()
         appsWorker.shutdown()
         ForegroundDetectorService.listener = null
