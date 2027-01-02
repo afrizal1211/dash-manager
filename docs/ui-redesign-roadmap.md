@@ -38,9 +38,9 @@ preset preview/application, and import/export round trips pass.
 Introduce explicit provider/source/availability metadata and coordinated
 telemetry sampling. Preserve FPSGO as the existing device-specific source.
 Implement Choreographer as application callback measurement, explicitly distinct
-from game presentation FPS. Evaluate and integrate SurfaceFlinger through
-Shizuku only where device access and compositor data support it. Do not silently
-substitute providers or fabricate graphics API detection.
+from game presentation FPS. Integrate SurfaceFlinger through the existing root
+daemon where compositor data support it. Shizuku is outside the requested scope.
+Do not silently substitute providers or fabricate graphics API detection.
 
 Gate: provider availability and failures are explicit; source and sample age are
 visible; foreground association is verified or labeled unavailable; estimates
@@ -77,6 +77,22 @@ keyboard/insets, themes, kernel controls, and recording work on device. Document
 measured overhead, unresolved limitations, and evidence in the final report.
 
 ## Current status
+
+The latest verified checkpoint integrates the root presentation provider with
+all overlay styles, new gaming recordings, source-filtered history, analytics,
+and JSON export. Games owns the persisted overlay/recording source; the Monitor
+meter retains its independent selector. Shizuku is outside the requested scope.
+
+Validation passes 190 Flutter tests, 153 Rust tests, and 19 Android JVM tests,
+plus Flutter analysis and Clippy. Live MT6991 checks cover actual game
+presentation readings, source locks, history/export, stale readings, and measured
+overlay bounds through dragging, rotation, collapse, and expansion. See the
+[integration checkpoint](#m4-root-overlay-and-recording-integration--2027-01-02)
+for evidence and limitations. These checks do not complete every milestone gate:
+reliable game graphics API attribution and extended device overhead/QA remain
+unverified, and the remaining M5/M7 scope still needs review.
+
+## Initial foundation checkpoint
 
 Repository/reference audit and baseline checks are complete. M1 now includes
 five persisted theme choices, Android dynamic accents with a fixed-palette
@@ -948,3 +964,84 @@ M4 remains in progress: provider integration for overlay/history, Shizuku
 connection handling, and reliable graphics API attribution remain open. M5
 measured overlay bounds and M7 battery/extended regression acceptance also
 remain open.
+
+### M4 root overlay and recording integration — 2027-01-02
+
+This checkpoint supersedes the preceding checkpoint's pending overlay/history
+integration and measured-bounds status. The user's later instruction excludes
+Shizuku; its connection handling is no longer a milestone requirement. Reliable
+game graphics API attribution remains unavailable.
+
+Games now persists an **Overlay & recording source** choice: FPSGO scheduler
+estimates or SurfaceFlinger presentation through the existing root daemon. The
+Monitor meter keeps its independent selector. Existing configuration defaults
+to FPSGO. Source changes are rejected while recording or while a launch is
+armed. `GET fps.active` serves the selected provider outside the kernel-control
+mutex and releases the gaming engine lock before compositor access.
+
+New sessions pin their measurement source and retain actual mean presentation
+intervals when available. Old session files remain readable. History filters
+before aggregation, analytics rejects mixed sources, and native JSON export
+preserves the source and interval fields. FPSGO's reciprocal interval remains
+an estimate; SurfaceFlinger's mean interval describes actual presentations in
+each sampled window. Neither measures rendering duration or individual-frame
+latency.
+
+All three overlay styles consume the selected provider, preserve fractional
+FPS, and identify **FPSGO** or **SF root**. A root reading requires the expected
+source, root access, available status, an attributed package, valid numeric
+values, and a frame age including transport delay of at most two seconds.
+Expired or missing readings show unavailable without provider fallback. Chart
+history retains gaps during expiry or transport errors and resets when an
+actual measurement changes source or attributed package. Its vertical header
+keeps the source and presentation-interval annotation visible.
+
+**SF root is a measurement source, not a graphics API.** Game diagnostics found
+both GLES and Vulkan activity; a Skia Vulkan UI pipeline does not establish the
+game's presenting API. VK/OGL labels therefore remain hidden rather than
+claiming unsupported attribution.
+
+Overlay positioning now clamps measured window dimensions against the parent
+area after system-bar and display-cutout insets. Dragging uses that coordinate
+space, and layout changes reapply bounds after resizing, expansion, and rotation.
+This replaces the old fixed 48/64 dp boundary allowance.
+
+Validation:
+
+- All 190 Flutter tests, 153 Rust tests, and 19 Android JVM tests pass. A focused
+  overlay-settings test passes again after the final interval-caption update.
+  Flutter analysis, Clippy with all targets and denied warnings, formatting, and
+  diff checks pass. Tests cover provider defaults/persistence, active/armed
+  locks, invalid presentation readings, source-aware history/export, retained
+  chart gaps, and measured-window clamping.
+- The ARM64 daemon builds with 16 KiB LOAD alignment. The final 18.8 MB release
+  APK builds in 43.5 seconds and installs successfully. Heavy checks and builds
+  run sequentially with a 4 GiB memory limit, 3 GiB pressure threshold, 200% CPU
+  quota, nice 15, idle I/O, and two workers. Gradle is stopped afterward.
+- A rooted MT6991 Honor of Kings launch records 40.424 seconds and 20 valid
+  FPS/interval samples. The session average is 112.97 FPS, minimum 20.07 FPS
+  during launch, and maximum 120.45 FPS. Steady readings are approximately
+  118.5–120.4 FPS with 8.30–8.44 ms mean presentation intervals. These are short
+  launch-window observations, not sustained-performance or overhead results.
+- Active and armed source changes are rejected on device. Source-filtered
+  history shows the single test session separately from the five original
+  FPSGO sessions. Native document export retains its source and all interval
+  samples. See the [history capture](verification-2027-01-02/root-gaming-history.jpg)
+  and [interval capture](verification-2027-01-02/root-gaming-interval.jpg).
+- Default, RTSS, and Chart display the root source and complete interval
+  annotation. Measured frames stay inside their inset parent after dragging,
+  landscape-to-portrait rotation, collapse, and expansion. Returning Home clears
+  the old game rate and shows unavailable without an FPSGO fallback.
+- Hardware settings, complete profiles and their file hash, five original
+  sessions, and native preferences match the baseline. Gaming settings retain
+  their original values plus the additive FPSGO default. Only the test session
+  and its test export are removed. Recording is inactive, no launch is armed,
+  kernel controls are unowned, and the original Accessibility service is both
+  enabled and bound. The device is left at Home.
+
+The [sanitized evidence](verification-2027-01-02/root-gaming-integration.json)
+records aggregate results, artifact hashes, measured bounds, and restoration
+checks. Game screenshots containing account or social information are omitted.
+Remaining M5 appearance/interaction requirements and M7 extended battery, CPU,
+memory, and regression acceptance still require review and measurement. This
+checkpoint does not mark the entire redesign complete.

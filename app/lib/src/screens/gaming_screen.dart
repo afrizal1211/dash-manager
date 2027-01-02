@@ -31,6 +31,7 @@ class _GamingScreenState extends State<GamingScreen>
   bool _loading = false;
   bool _busy = false;
   String _filter = 'All';
+  String _historySource = 'fpsgo_scheduler';
 
   Map<String, dynamic> get _config =>
       Map<String, dynamic>.from(_data?['config'] as Map? ?? const {});
@@ -122,7 +123,7 @@ class _GamingScreenState extends State<GamingScreen>
     }
   }
 
-  Future<void> _setting(String key, bool value) => _perform(() async {
+  Future<void> _setting(String key, Object value) => _perform(() async {
     await _repository.configure({..._config, key: value});
   });
 
@@ -202,7 +203,7 @@ class _GamingScreenState extends State<GamingScreen>
                         : 'Recording · ${active['label'] ?? active['package']}',
                     subtitle: active == null
                         ? '$armed · launch within 30 seconds'
-                        : '${gamingDuration((active['durationMs'] as num?)?.toInt() ?? 0)} · FPSGO scheduler estimates',
+                        : '${gamingDuration((active['durationMs'] as num?)?.toInt() ?? 0)} · ${gamingSourceLabel(active['source'] as String?)}',
                     child: Align(
                       alignment: Alignment.centerLeft,
                       child: FilledButton.tonalIcon(
@@ -275,6 +276,39 @@ class _GamingScreenState extends State<GamingScreen>
               'Settings persist independently of Per-App tuning profiles.',
           child: Column(
             children: [
+              DropdownButtonFormField<String>(
+                key: ValueKey('gaming-source-${_config['fpsSource']}'),
+                initialValue:
+                    _config['fpsSource'] as String? ?? 'fpsgo_scheduler',
+                isExpanded: true,
+                decoration: const InputDecoration(
+                  labelText: 'Overlay & recording source',
+                ),
+                items: const [
+                  DropdownMenuItem(
+                    value: 'fpsgo_scheduler',
+                    child: Text('Scheduler (FPSGO)'),
+                  ),
+                  DropdownMenuItem(
+                    value: 'surfaceflinger_presentation',
+                    child: Text('Presentation (root)'),
+                  ),
+                ],
+                onChanged:
+                    blocked ||
+                        _data?['active'] != null ||
+                        _data?['armed'] != null
+                    ? null
+                    : (value) {
+                        if (value != null) _setting('fpsSource', value);
+                      },
+              ),
+              const Padding(
+                padding: EdgeInsets.symmetric(vertical: 8),
+                child: Text(
+                  'Applies to all overlay styles and new sessions. Stop recording before changing source. Missing readings stay unavailable; no automatic fallback.',
+                ),
+              ),
               SwitchListTile.adaptive(
                 contentPadding: EdgeInsets.zero,
                 title: const Text('Auto-start on target apps'),
@@ -473,7 +507,15 @@ class _GamingScreenState extends State<GamingScreen>
   }
 
   Widget _historyPage(bool blocked) {
-    final sessions = _sessions;
+    final allSessions = _sessions;
+    final sources = {
+      'fpsgo_scheduler',
+      'surfaceflinger_presentation',
+      ...allSessions.map((s) => s.source),
+    };
+    final sessions = allSessions
+        .where((s) => s.source == _historySource)
+        .toList();
     final groups = <String, List<GameSession>>{};
     for (final session in sessions) {
       groups.putIfAbsent(session.package, () => []).add(session);
@@ -484,28 +526,58 @@ class _GamingScreenState extends State<GamingScreen>
         : sessions.fold<double>(0, (n, s) => n + (s.avgFps ?? 0) * s.fpsCount) /
               count;
     final peaks = sessions.map((s) => s.maxFps).nonNulls.toList();
-    return _HistoryList(
-      groups: groups,
-      totalSessions: sessions.length,
-      avgFps: mean,
-      peakFps: peaks.isEmpty ? null : peaks.reduce(math.max),
-      onClear: blocked || sessions.isEmpty ? null : () => _clear(),
-      onOpen: (rows) async {
-        await Navigator.of(context).push(
-          MaterialPageRoute<void>(
-            builder: (_) =>
-                GameAnalyticsScreen(repository: _repository, sessions: rows),
+    return Column(
+      children: [
+        Padding(
+          padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
+          child: DropdownButtonFormField<String>(
+            initialValue: _historySource,
+            isExpanded: true,
+            decoration: const InputDecoration(
+              labelText: 'History measurement source',
+            ),
+            items: [
+              for (final source in sources)
+                DropdownMenuItem(
+                  value: source,
+                  child: Text(gamingSourceLabel(source)),
+                ),
+            ],
+            onChanged: (value) {
+              if (value != null) setState(() => _historySource = value);
+            },
           ),
-        );
-        if (mounted) _refresh();
-      },
-      onClearGame: blocked ? null : (package) => _clear(package),
+        ),
+        Expanded(
+          child: _HistoryList(
+            key: ValueKey(_historySource),
+            groups: groups,
+            totalSessions: sessions.length,
+            avgFps: mean,
+            peakFps: peaks.isEmpty ? null : peaks.reduce(math.max),
+            onClear: blocked || sessions.isEmpty ? null : () => _clear(),
+            onOpen: (rows) async {
+              await Navigator.of(context).push(
+                MaterialPageRoute<void>(
+                  builder: (_) => GameAnalyticsScreen(
+                    repository: _repository,
+                    sessions: rows,
+                  ),
+                ),
+              );
+              if (mounted) _refresh();
+            },
+            onClearGame: blocked ? null : (package) => _clear(package),
+          ),
+        ),
+      ],
     );
   }
 }
 
 class _HistoryList extends StatefulWidget {
   const _HistoryList({
+    super.key,
     required this.groups,
     required this.totalSessions,
     required this.avgFps,
@@ -539,7 +611,7 @@ class _HistoryListState extends State<_HistoryList> {
       children: [
         SurfaceCard(
           title: 'Performance overview',
-          subtitle: 'Completed sessions · FPSGO scheduler estimates',
+          subtitle: 'Completed sessions · one measurement source per view',
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
@@ -672,6 +744,11 @@ class _GameAnalyticsScreenState extends State<GameAnalyticsScreen> {
         (s) => _selected == 'all' || s.id == _selected,
       )) {
         rows.add(await _fetch(row));
+      }
+      if (rows.map((s) => s.source).toSet().length > 1) {
+        throw StateError(
+          'Select sessions from one measurement source for analytics.',
+        );
       }
       if (mounted && generation == _generation) setState(() => _loaded = rows);
     } catch (error) {
@@ -815,7 +892,7 @@ class _GameAnalyticsScreenState extends State<GameAnalyticsScreen> {
             SurfaceCard(
               title: '${_loaded.length} sessions · ${gamingDuration(duration)}',
               subtitle:
-                  'FPSGO scheduler estimates · matched game threads only. Samples every 2 seconds; missing data is excluded from statistics.',
+                  '${gamingSourceLabel(_loaded.isEmpty ? _summaries.first.source : _loaded.first.source)} · matched game threads or SurfaceView only. Samples every 2 seconds; missing data is excluded from statistics.',
               child: MetricGrid(
                 children: [
                   _metric('Average FPS', stats.average('fps')),
@@ -868,10 +945,18 @@ class _GameAnalyticsScreenState extends State<GameAnalyticsScreen> {
             ),
             const SizedBox(height: 12),
             SurfaceCard(
-              title: 'Estimated frame interval',
-              subtitle:
-                  '1000 ÷ sampled FPS (ms). This is not a measured frame-time trace; zero FPS leaves a gap.',
-              child: _GamingPlot(samples: samples, intervals: true),
+              title: _summaries.first.source == 'surfaceflinger_presentation'
+                  ? 'Mean presentation interval'
+                  : 'Estimated frame interval',
+              subtitle: _summaries.first.source == 'surfaceflinger_presentation'
+                  ? 'Mean interval between actual presentations in each sampled window. This is not rendering time or a per-frame trace.'
+                  : '1000 ÷ sampled FPS (ms). This is not a measured frame-time trace; zero FPS leaves a gap.',
+              child: _GamingPlot(
+                samples: samples,
+                intervals: true,
+                presented:
+                    _summaries.first.source == 'surfaceflinger_presentation',
+              ),
             ),
             const SizedBox(height: 12),
             const Text(
@@ -892,7 +977,7 @@ class _GameAnalyticsScreenState extends State<GameAnalyticsScreen> {
                 child: SurfaceCard(
                   title: gamingDate(row.startedMs),
                   subtitle:
-                      '${gamingDuration(row.durationMs)} · ${row.reason.replaceAll('_', ' ')}',
+                      '${gamingDuration(row.durationMs)} · ${gamingSourceLabel(row.source)} · ${row.reason.replaceAll('_', ' ')}',
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
@@ -957,7 +1042,10 @@ class _GameAnalyticsScreenState extends State<GameAnalyticsScreen> {
     final rows = _summaries.where((s) => _comparison.contains(s.id)).toList();
     return SurfaceCard(
       title: 'Session comparison',
-      subtitle: 'Scheduler sample statistics',
+      subtitle: rows
+          .map((s) => gamingSourceLabel(s.source))
+          .toSet()
+          .join(' / '),
       child: SingleChildScrollView(
         scrollDirection: Axis.horizontal,
         child: DataTable(
@@ -1039,14 +1127,19 @@ Future<bool> _confirm(BuildContext context, String title, String body) async =>
     false;
 
 class _GamingPlot extends StatelessWidget {
-  const _GamingPlot({required this.samples, this.intervals = false});
+  const _GamingPlot({
+    required this.samples,
+    this.intervals = false,
+    this.presented = false,
+  });
   final List<Map<String, dynamic>> samples;
   final bool intervals;
+  final bool presented;
   @override
   Widget build(BuildContext context) {
     final palette = DashPalette.of(context);
     final lines = intervals
-        ? {'fps': palette.accent}
+        ? {presented ? 'meanPresentIntervalMs' : 'fps': palette.accent}
         : {
             'fps': palette.accent,
             'batteryTempC': Colors.green,
@@ -1081,6 +1174,7 @@ class _GamingPlot extends StatelessWidget {
             for (final entry in lines.entries)
               Text(switch (entry.key) {
                 'fps' => intervals ? 'Estimated interval · ms' : 'FPS',
+                'meanPresentIntervalMs' => 'Mean presentation interval · ms',
                 'cpuTempC' => 'CPU °C',
                 'gpuTempC' => 'GPU °C',
                 _ => 'Battery °C',
@@ -1112,10 +1206,12 @@ class _GamingPainter extends CustomPainter {
         : math.max(1.0, times.reduce(math.max));
     double? value(Map<String, dynamic> row, String key) {
       final n = gamingNumber(row[key]);
-      return intervals ? (n == null || n <= 0 ? null : 1000 / n) : n;
+      return intervals && key == 'fps'
+          ? (n == null || n <= 0 ? null : 1000 / n)
+          : n;
     }
 
-    final fps = samples.map((s) => value(s, 'fps')).nonNulls;
+    final fps = samples.map((s) => value(s, lines.keys.first)).nonNulls;
     final maximum = fps.isEmpty
         ? 60.0
         : math.max(

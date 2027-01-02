@@ -3860,8 +3860,12 @@ void main() {
     await scrollTo(find.text('PREVIEW'));
     expect(find.text('PREVIEW'), findsOneWidget);
 
-    // FPS tab (the default): the frame-time switch persists its off state.
-    final frameTile = find.widgetWithText(SwitchListTile, 'Frame time');
+    // FPS tab (the default): the interval switch persists its off state.
+    final frameTile = find.widgetWithText(SwitchListTile, 'Frame interval');
+    expect(
+      find.textContaining('Mean presentation interval with SF root'),
+      findsOneWidget,
+    );
     await scrollTo(frameTile);
     await tester.tap(frameTile);
     await tester.pumpAndSettle();

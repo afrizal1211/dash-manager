@@ -150,11 +150,16 @@ recordings. The daemon retains 30 completed sessions, samples every two seconds,
 and checkpoints active recordings every 30 seconds. Sessions split at 3600
 samples; interrupted checkpoints recover after a restart.
 
-Recorded FPS comes from FPSGO scheduler layers matched to the exact game
-process or a colon-suffixed subprocess. Missing or disagreeing matching layers
-produce unavailable FPS, not a substitute from another app. These are scheduler
-sample statistics, not measured presentation FPS or per-frame low statistics.
-Frame intervals are explicitly estimated as `1000 / FPS`. Recording does not
+Choose **Overlay & recording source** in Games: FPSGO scheduler (default) or
+SurfaceFlinger presentation through the existing root daemon. Stop an active or
+armed recording before changing source. Each session retains its source. History
+filters by source before calculating aggregates or opening analytics; exports
+retain that identity. Missing, stale, conflicting, or unmatched readings stay
+unavailable without switching providers. FPSGO matches rendering-thread process
+identity; SurfaceFlinger matches the exact foreground SurfaceView.
+FPSGO intervals are estimates of `1000 / FPS`. SurfaceFlinger stores the mean
+interval between actual presentations in each sampled window. Neither is a
+rendering duration or a per-frame trace; percentiles describe samples. Recording does not
 change tuning profiles. Automatic overlays preserve overlays started manually.
 See the [gaming verification report](docs/gaming-verification-2027-01-02.md)
 for completed checks and remaining limitations.
@@ -170,7 +175,8 @@ for completed checks and remaining limitations.
 Monitor samples hardware once per second while open. Its **FPS meter** offers
 **Scheduler (FPSGO)** and **Presentation (root)** sources. Selection affects the
 meter only and defaults to FPSGO when the meter is recreated. Overlay styles
-and session history continue to use FPSGO scheduler rates attributed to the detected foreground
+and new sessions use the separate Games source setting, which defaults to FPSGO.
+FPSGO scheduler rates are attributed to the detected foreground
 package through rendering-thread process identity. They never choose the fastest
 unrelated layer. Missing access, expired foreground detection, unreadable data,
 and conflicting matching layers produce unavailable FPS. The meter shows the
@@ -199,9 +205,9 @@ to inspect this provider. It reports actual presentation cadence and mean
 presentation interval, which is not rendering time. Invalid, ambiguous, stale,
 or missing presentation records remain unavailable without a scheduler fallback.
 Sampling pauses across hidden tabs, covered routes, and activity pause. The
-provider is not yet used by overlays/history. Shizuku integration remains pending; ADB shell access
-does not establish that a Shizuku connection is available. See the
-[M4 verification](docs/ui-redesign-roadmap.md#m4-monitor-provider-selection--2027-01-02).
+same root provider can be selected for all overlay styles and new recordings
+through Games. Shizuku is not required or integrated. See the
+[M4 integration verification](docs/ui-redesign-roadmap.md#m4-root-overlay-and-recording-integration--2027-01-02).
 
 Enable **Settings → Floating overlay → Show overlay**, then grant Android's
 **display over other apps** permission. One foreground service draws three styles:
@@ -210,7 +216,7 @@ Enable **Settings → Floating overlay → Show overlay**, then grant Android's
 |-------|---------|
 | **Default** | Compact grouped readings with a configurable FPS color |
 | **RTSS** | Aligned hardware rows with category colors |
-| **Chart** | FPS history, estimated frame time, optional average, and CPU/GPU utilization gauges |
+| **Chart** | FPS history, source-labeled frame interval, optional average, and CPU/GPU utilization gauges |
 
 Choose individual CPU, GPU, NPU, SoC, battery, RAM, and swap metrics. Customize
 colors, sample interval (500/1000/2000 ms), chart history (15/30/60 seconds),
@@ -222,10 +228,19 @@ Settings distinguish the saved preference, permission, running service, and
 attached window. Disabling the overlay prevents sticky restart from reviving it.
 Sampling requests do not overlap; responses for changed settings are discarded.
 
-Frame time is **estimated as 1000/FPS**, not measured per-frame latency.
-The average uses sampled FPS history. Missing FPS samples break the chart line.
-Renderer/API labels stay hidden until the daemon reports them. Settings previews
-are illustrative. Unavailable sensor readings are never fabricated.
+The frame interval is **estimated as 1000/FPS with FPSGO**. With SurfaceFlinger,
+it is the **mean interval between actual presentations** in the sampled window.
+Neither measures rendering time or per-frame latency. The average uses sampled
+FPS history. Missing readings leave chart gaps; a source or attributed package
+change starts a new history. Root readings expire after two seconds, including
+transport delay, without falling back to FPSGO.
+
+**SF root** identifies SurfaceFlinger measurement through the root daemon. It is
+separate from the game's graphics API. **VK/Vulkan** or **OGL/OpenGL** labels
+require reliable API attribution and remain hidden when unavailable. Settings
+previews are illustrative. Unavailable sensor readings are never fabricated.
+Overlay positions use measured window dimensions and system/cutout insets,
+with bounds recalculated after resizing, dragging, and rotation.
 
 These changes are on the main branch; published releases may contain older code.
 See the [overlay engineering report](docs/overlay-report-2027-01-02.md) for

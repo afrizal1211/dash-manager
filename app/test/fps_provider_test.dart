@@ -93,7 +93,7 @@ void main() {
     expect(find.text('8.31 ms'), findsOneWidget);
     expect(find.text('60 FPS'), findsNothing);
     expect(
-      find.textContaining('Overlay and history use FPSGO'),
+      find.textContaining('Configure overlay and recording source in Games'),
       findsOneWidget,
     );
     expect(controller.foregroundFps, 60);

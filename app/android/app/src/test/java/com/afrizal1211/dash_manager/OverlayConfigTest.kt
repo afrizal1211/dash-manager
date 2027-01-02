@@ -13,6 +13,56 @@ import org.junit.Test
  */
 class OverlayConfigTest {
     @Test
+    fun historyRetainsGapsButResetsForDifferentPackagesAndSources() {
+        val history = OverlayHistory()
+        history.add("com.game", "root", 120.4, 3, true)
+        history.add(null, null, null, 3, false)
+        history.add("com.game", "root", 119.5, 3, true)
+        assertEquals(listOf(120.4, null, 119.5), history.samples)
+        assertEquals("root", history.source)
+        history.add("com.game", "root", 120.0, 3, true)
+        assertEquals(listOf(null, 119.5, 120.0), history.samples)
+        history.add("com.other", "root", 60.0, 3, true)
+        assertEquals(listOf(60.0), history.samples)
+        history.add("com.other", "scheduler", 59.0, 3, true)
+        assertEquals(listOf(59.0), history.samples)
+        history.add(null, "scheduler", null, 3, true)
+        assertEquals(listOf<Double?>(null), history.samples)
+    }
+
+    @Test
+    fun placementUsesMeasuredSizeAfterGrowthAndRotation() {
+        assertEquals(780 to 1600, OverlayBounds.clamp(1000, 1800, 300, 600, 1080, 2200))
+        assertEquals(280 to 1600, OverlayBounds.clamp(780, 1600, 800, 600, 1080, 2200))
+        assertEquals(280 to 480, OverlayBounds.clamp(280, 1600, 800, 600, 2200, 1080))
+        assertEquals(0 to 0, OverlayBounds.clamp(-40, -80, 300, 600, 1080, 2200))
+        assertEquals(0 to 0, OverlayBounds.clamp(200, 200, 1200, 2500, 1080, 2200))
+    }
+
+    @Test
+    fun presentationRequiresRootFreshFramesAndNeverAcceptsSchedulerData() {
+        fun rate(source: String? = "surfaceflinger_presentation", status: String? = "available",
+                 packageName: String? = "com.game", access: String? = "root_daemon",
+                 value: Number? = 120.4, interval: Number? = 8.3, age: Number? = 20, elapsed: Long = 100) =
+            OverlayFormat.presentationFps(source, status, packageName, access, value, interval, age, elapsed)
+        assertEquals(120.4, rate()!!, 0.0001)
+        assertNull(rate(source = "fpsgo_scheduler"))
+        assertNull(rate(status = "busy"))
+        assertNull(rate(packageName = " "))
+        assertNull(rate(access = "shell"))
+        assertNull(rate(age = 1901))
+        assertNull(rate(age = -1))
+        assertNull(rate(elapsed = -1))
+        for (bad in listOf<Number?>(null, 0, -1, 1001, Double.NaN, Double.POSITIVE_INFINITY)) {
+            assertNull(rate(value = bad))
+        }
+        for (bad in listOf<Number?>(null, 0, -1, Double.NaN, Double.POSITIVE_INFINITY)) {
+            assertNull(rate(interval = bad))
+        }
+        assertEquals("120.4", OverlayFormat.rateText(120.4))
+        assertEquals("60", OverlayFormat.rateText(60.0))
+    }
+    @Test
     fun foregroundRateRequiresAttributionAndRecentRead() {
         assertEquals(60, OverlayFormat.foregroundFps("fpsgo_scheduler", "available", "com.game", 60, 9000, 10_000))
         assertEquals(0, OverlayFormat.foregroundFps("fpsgo_scheduler", "available", "com.game", 0, 9000, 10_000))

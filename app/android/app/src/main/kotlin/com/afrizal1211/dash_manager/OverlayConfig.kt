@@ -256,7 +256,49 @@ object OverlayConfigStore {
 }
 
 /** Pure formatting helpers shared by every overlay style. */
+internal object OverlayBounds {
+    fun clamp(x: Int, y: Int, width: Int, height: Int, areaWidth: Int, areaHeight: Int): Pair<Int, Int> =
+        x.coerceIn(0, (areaWidth - width).coerceAtLeast(0)) to
+            y.coerceIn(0, (areaHeight - height).coerceAtLeast(0))
+}
+
+internal class OverlayHistory {
+    var source: String? = null
+        private set
+    private var packageName: String? = null
+    private val values = mutableListOf<Double?>()
+    val samples: List<Double?> get() = values
+
+    fun add(packageName: String?, source: String?, rate: Double?, capacity: Int, measurementReceived: Boolean) {
+        if (measurementReceived) {
+            if (this.packageName != packageName || this.source != source) values.clear()
+            this.packageName = packageName
+            this.source = source
+        }
+        values.add(rate)
+        while (values.size > capacity.coerceAtLeast(1)) values.removeAt(0)
+    }
+}
+
 object OverlayFormat {
+    fun presentationFps(
+        source: String?, status: String?, packageName: String?, access: String?,
+        value: Number?, intervalMs: Number?, frameAgeMs: Number?, elapsedMs: Long,
+    ): Double? {
+        if (source != "surfaceflinger_presentation" || access != "root_daemon" ||
+            status != "available" || packageName.isNullOrBlank() || elapsedMs < 0) return null
+        val rate = value?.toDouble() ?: return null
+        val interval = intervalMs?.toDouble() ?: return null
+        val age = frameAgeMs?.toDouble() ?: return null
+        if (!rate.isFinite() || rate <= 0 || rate > 1000 ||
+            !interval.isFinite() || interval <= 0 || !age.isFinite() || age < 0) return null
+        return rate.takeIf { age + elapsedMs <= 2000 }
+    }
+
+    fun rateText(rate: Double): String = if (rate == rate.toInt().toDouble()) {
+        rate.toInt().toString()
+    } else String.format(java.util.Locale.US, "%.1f", rate)
+
     /** Accept only a recent, explicitly attributed scheduler measurement. */
     fun foregroundFps(
         source: String?,

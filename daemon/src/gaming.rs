@@ -14,9 +14,28 @@ const MAX_SAMPLES: usize = 3600;
 const HEARTBEAT_MS: u64 = 8_000;
 const CHECKPOINT_MS: u64 = 30_000;
 
+#[derive(Clone, Copy, Default, Debug, PartialEq, Serialize, Deserialize)]
+enum FpsSource {
+    #[default]
+    #[serde(rename = "fpsgo_scheduler")]
+    Scheduler,
+    #[serde(rename = "surfaceflinger_presentation")]
+    Presentation,
+}
+
+impl FpsSource {
+    fn name(self) -> &'static str {
+        match self {
+            Self::Scheduler => "fpsgo_scheduler",
+            Self::Presentation => "surfaceflinger_presentation",
+        }
+    }
+}
+
 #[derive(Clone, Default, Debug, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields, rename_all = "camelCase")]
 struct Config {
+    fps_source: FpsSource,
     auto_overlay: bool,
     auto_record_all: bool,
     games: BTreeMap<String, Game>,
@@ -43,6 +62,8 @@ struct Foreground {
 struct Sample {
     t_ms: u64,
     fps: Option<f64>,
+    #[serde(default)]
+    mean_present_interval_ms: Option<f64>,
     cpu_percent: Option<f64>,
     gpu_percent: Option<f64>,
     ram_percent: Option<f64>,
@@ -321,7 +342,7 @@ impl Engine {
                     started_ms: wall,
                     duration_ms: 0,
                     reason: "recording".into(),
-                    source: "fpsgo_scheduler".into(),
+                    source: self.config.fps_source.name().into(),
                     sample_count: 0,
                     fps_count: 0,
                     avg_fps: None,
@@ -375,7 +396,7 @@ impl Engine {
         .then_some(self.foreground.package.as_str())
     }
 
-    fn sample_target(&mut self, now: u64) -> Result<Option<(String, String)>, String> {
+    fn sample_target(&mut self, now: u64) -> Result<Option<(String, String, FpsSource)>, String> {
         if self
             .armed
             .as_ref()
@@ -399,8 +420,29 @@ impl Engine {
             (
                 a.session.summary.id.clone(),
                 a.session.summary.package.clone(),
+                self.config.fps_source,
             )
         }))
+    }
+
+    fn configure(&mut self, config: Config) -> Result<(), String> {
+        validate_config(&config)?;
+        if config.fps_source != self.config.fps_source
+            && (self.active.is_some() || self.armed.is_some())
+        {
+            return Err("stop recording and cancel armed launch before changing FPS source".into());
+        }
+        write_json(&self.root.join("config.json"), &config)?;
+        self.config = config;
+        if self
+            .active
+            .as_ref()
+            .is_some_and(|a| !a.manual && !self.record_wanted())
+        {
+            self.finish("disabled", monotonic_ms())?;
+        }
+        self.error = None;
+        Ok(())
     }
 
     fn accept(&mut self, id: &str, mut sample: Sample, now: u64) -> Result<(), String> {
@@ -567,17 +609,7 @@ pub fn handle(verb: &str, target: &str) -> Result<Value, String> {
             }
             let config: Config =
                 serde_json::from_str(argument).map_err(|e| format!("gaming config: {e}"))?;
-            validate_config(&config)?;
-            write_json(&engine.root.join("config.json"), &config)?;
-            engine.config = config;
-            if engine
-                .active
-                .as_ref()
-                .is_some_and(|a| !a.manual && !engine.record_wanted())
-            {
-                engine.finish("disabled", monotonic_ms())?;
-            }
-            engine.error = None;
+            engine.configure(config)?;
             Ok(json!({"config": engine.config}))
         }
         ("ACTION", "gaming.foreground") => {
@@ -608,7 +640,44 @@ pub fn handle(verb: &str, target: &str) -> Result<Value, String> {
     })
 }
 
-fn collect(package: &str) -> Sample {
+/// Shared overlay choice; release the engine lock before compositor access.
+pub fn fps_snapshot() -> Result<Value, String> {
+    let source = with_engine(|engine| Ok(engine.config.fps_source))?;
+    Ok(match source {
+        FpsSource::Scheduler => crate::fps::snapshot(foreground_package().as_deref()),
+        FpsSource::Presentation => json!({"measurement": crate::presentation::snapshot()}),
+    })
+}
+
+fn presentation_sample(package: &str, reading: &Value) -> (Option<f64>, Option<f64>) {
+    if reading["source"] != "surfaceflinger_presentation"
+        || reading["access"] != "root_daemon"
+        || reading["status"] != "available"
+        || reading["package"].as_str() != Some(package)
+        || !reading["frameAgeMs"]
+            .as_f64()
+            .is_some_and(|age| (0.0..=2000.0).contains(&age))
+    {
+        return (None, None);
+    }
+    match (
+        reading["fps"].as_f64(),
+        reading["meanPresentIntervalMs"].as_f64(),
+    ) {
+        (Some(rate), Some(interval))
+            if rate.is_finite()
+                && rate > 0.0
+                && rate <= 1000.0
+                && interval.is_finite()
+                && interval > 0.0 =>
+        {
+            (Some(rate), Some(interval))
+        }
+        _ => (None, None),
+    }
+}
+
+fn collect(package: &str, source: FpsSource) -> Sample {
     let telemetry = crate::telemetry::snapshot();
     let metric = |key: &str| {
         telemetry
@@ -616,8 +685,13 @@ fn collect(package: &str) -> Sample {
             .and_then(Value::as_f64)
             .filter(|value| value.is_finite())
     };
+    let (fps, mean_present_interval_ms) = match source {
+        FpsSource::Scheduler => (crate::fps::for_package(package).map(|fps| fps as f64), None),
+        FpsSource::Presentation => presentation_sample(package, &crate::presentation::snapshot()),
+    };
     Sample {
-        fps: crate::fps::for_package(package).map(|fps| fps as f64),
+        fps,
+        mean_present_interval_ms,
         cpu_percent: metric("cpuPercent"),
         gpu_percent: metric("gpuLoadPercent"),
         ram_percent: metric("memUsedPercent"),
@@ -638,10 +712,10 @@ pub fn start_background() {
         loop {
             next += period;
             std::thread::sleep(next.saturating_duration_since(std::time::Instant::now()));
-            if let Ok(Some((id, package))) =
+            if let Ok(Some((id, package, source))) =
                 with_engine(|engine| engine.sample_target(monotonic_ms()))
             {
-                let sample = collect(&package);
+                let sample = collect(&package, source);
                 let _ = with_engine(|engine| engine.accept(&id, sample, monotonic_ms()));
             }
             if std::time::Instant::now().saturating_duration_since(next) >= period {
@@ -700,6 +774,88 @@ mod tests {
         assert!(engine.sample_target(10_000).unwrap().is_none());
         assert!(engine.active.is_none());
         assert!(!folder.0.exists());
+    }
+
+    #[test]
+    fn source_defaults_persists_and_cannot_change_during_recording_or_arm() {
+        let folder = Fixture::new();
+        let mut engine = folder.engine();
+        assert_eq!(
+            serde_json::from_str::<Config>("{}").unwrap().fps_source,
+            FpsSource::Scheduler
+        );
+        assert!(serde_json::from_str::<Config>(r#"{"fpsSource":"shizuku"}"#).is_err());
+        let mut config = engine.config.clone();
+        config.fps_source = FpsSource::Presentation;
+        engine.configure(config).unwrap();
+        assert_eq!(folder.engine().config.fps_source, FpsSource::Presentation);
+        engine.arm("com.game", 0).unwrap();
+        let mut other = engine.config.clone();
+        other.fps_source = FpsSource::Scheduler;
+        assert!(engine.configure(other.clone()).is_err());
+        engine.foreground(game("com.game", false), 0, 1000).unwrap();
+        assert_eq!(
+            engine.active.as_ref().unwrap().session.summary.source,
+            "surfaceflinger_presentation"
+        );
+        assert!(engine.configure(other.clone()).is_err());
+        let (id, package, source) = engine.sample_target(1000).unwrap().unwrap();
+        assert_eq!(package, "com.game");
+        assert_eq!(source, FpsSource::Presentation);
+        engine
+            .accept(
+                &id,
+                Sample {
+                    fps: Some(120.4),
+                    mean_present_interval_ms: Some(8.3),
+                    ..Sample::default()
+                },
+                1000,
+            )
+            .unwrap();
+        engine.stop(2000).unwrap();
+        engine.configure(other).unwrap();
+        let saved = engine.session(&id).unwrap();
+        assert_eq!(saved.summary.source, "surfaceflinger_presentation");
+        assert_eq!(saved.samples[0].mean_present_interval_ms, Some(8.3));
+        let mut legacy = serde_json::to_value(&saved).unwrap();
+        legacy["samples"][0]
+            .as_object_mut()
+            .unwrap()
+            .remove("meanPresentIntervalMs");
+        assert!(
+            serde_json::from_value::<Session>(legacy).unwrap().samples[0]
+                .mean_present_interval_ms
+                .is_none()
+        );
+    }
+
+    #[test]
+    fn presentation_recording_rejects_unavailable_stale_and_other_package_readings() {
+        let valid = json!({"source":"surfaceflinger_presentation","access":"root_daemon","status":"available","package":"com.game","fps":120.4,"meanPresentIntervalMs":8.3,"frameAgeMs":20});
+        assert_eq!(
+            presentation_sample("com.game", &valid),
+            (Some(120.4), Some(8.3))
+        );
+        for (key, value) in [
+            ("package", json!("com.other")),
+            ("source", json!("fpsgo_scheduler")),
+            ("access", json!("shell")),
+            ("status", json!("busy")),
+            ("frameAgeMs", json!(2001)),
+            ("frameAgeMs", json!(-1)),
+            ("fps", json!(0)),
+            ("fps", json!(1001)),
+            ("meanPresentIntervalMs", Value::Null),
+        ] {
+            let mut reading = valid.clone();
+            reading[key] = value;
+            assert_eq!(
+                presentation_sample("com.game", &reading),
+                (None, None),
+                "{reading}"
+            );
+        }
     }
 
     #[test]

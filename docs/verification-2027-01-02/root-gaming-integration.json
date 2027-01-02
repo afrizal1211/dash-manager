@@ -1,0 +1,123 @@
+{
+  "date": "2027-01-02",
+  "device": {
+    "platform": "Android",
+    "soc": "MT6991",
+    "access": "existing root daemon"
+  },
+  "automatedValidation": {
+    "flutterTests": 190,
+    "rustTests": 153,
+    "androidJvmTests": 19,
+    "focusedOverlayIntervalTest": "passed after caption update",
+    "flutterAnalysis": "passed",
+    "clippyAllTargetsDenyWarnings": "passed"
+  },
+  "session": {
+    "source": "surfaceflinger_presentation",
+    "durationMs": 40424,
+    "sampleCount": 20,
+    "fpsCount": 20,
+    "avgFps": 112.96636818346988,
+    "minFps": 20.06982237685381,
+    "maxFps": 120.44512664564176
+  },
+  "nativeJsonExportVerified": true,
+  "presentationIntervalReciprocityVerified": true,
+  "overlayBoundsPx": {
+    "landscape": {
+      "parent": [
+        152,
+        0,
+        2772,
+        1280
+      ],
+      "frame": [
+        2060,
+        23,
+        2738,
+        773
+      ]
+    },
+    "landscapeDragged": {
+      "parent": [
+        152,
+        0,
+        2772,
+        1280
+      ],
+      "frame": [
+        2071,
+        507,
+        2749,
+        1257
+      ]
+    },
+    "portraitAfterRotation": {
+      "parent": [
+        0,
+        152,
+        1280,
+        2715
+      ],
+      "frame": [
+        602,
+        659,
+        1280,
+        1325
+      ]
+    },
+    "portraitCollapsed": {
+      "parent": [
+        0,
+        152,
+        1280,
+        2715
+      ],
+      "frame": [
+        959,
+        659,
+        1280,
+        751
+      ]
+    },
+    "portraitExpanded": {
+      "parent": [
+        0,
+        152,
+        1280,
+        2715
+      ],
+      "frame": [
+        602,
+        659,
+        1280,
+        954
+      ]
+    }
+  },
+  "restoration": {
+    "hardwareSettings": true,
+    "completeProfilesAndHash": true,
+    "nativePreferences": true,
+    "historicalSessionsPreserved": 5,
+    "gamingConfig": "original values plus additive FPSGO default",
+    "recordingInactive": true,
+    "launchArmCleared": true,
+    "gamingErrorCleared": true,
+    "accessibilityEnabledAndBound": true
+  },
+  "artifacts": {
+    "arm64Daemon": {
+      "sha256": "904a5add7186b7ad7706b2162413e4e6ca05846814b236f4b1cab0e6af5bee73"
+    },
+    "arm64ReleaseApk": {
+      "sha256": "3d8b110eac6ae469fd81d9f6a14be651a3873c4c7d272e6c3fd101d3e7e43da1"
+    }
+  },
+  "limitations": [
+    "Short launch-window test; does not establish sustained game performance or monitoring overhead.",
+    "Graphics API attribution remains unavailable.",
+    "Shizuku is outside the requested scope."
+  ]
+}

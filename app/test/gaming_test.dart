@@ -244,6 +244,8 @@ void main() {
           )
           .first,
     );
+    await tester.ensureVisible(find.widgetWithText(FilterChip, 'Auto overlay'));
+    await tester.pumpAndSettle();
     await tester.tap(find.widgetWithText(FilterChip, 'Auto overlay'));
     await tester.pumpAndSettle();
     expect((config['games'] as Map)['com.game'], {
@@ -277,7 +279,7 @@ void main() {
         ),
       );
       await tester.pumpAndSettle();
-      expect(find.textContaining('matched game threads only'), findsOneWidget);
+      expect(find.textContaining('FPSGO scheduler estimates'), findsOneWidget);
       expect(find.text('50%'), findsOneWidget);
       await tester.tap(find.byTooltip('Export selected sessions'));
       await tester.pumpAndSettle();
@@ -297,6 +299,102 @@ void main() {
       );
       expect(tester.takeException(), isNull);
       await tester.pumpWidget(const SizedBox.shrink());
+    },
+  );
+
+  testWidgets('gaming provider persists and locks while recording', (
+    tester,
+  ) async {
+    var config = _config();
+    Map<String, dynamic>? active;
+    final transport = _Transport((line) {
+      if (line.startsWith('SET gaming.config ')) {
+        config = jsonDecode(line.substring('SET gaming.config '.length));
+        return 'OK {}';
+      }
+      return 'OK ${jsonEncode(_snapshot(config: config, active: active))}';
+    });
+    await tester.pumpWidget(
+      MaterialApp(home: GamingScreen(client: DaemonClient(transport))),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Scheduler (FPSGO)'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Presentation (root)').last);
+    await tester.pumpAndSettle();
+    expect(config['fpsSource'], 'surfaceflinger_presentation');
+    expect(calls.where((c) => c.method == 'refresh'), hasLength(1));
+    active = {..._session('s1'), 'source': 'surfaceflinger_presentation'};
+    await tester.tap(find.byTooltip('Refresh games'));
+    await tester.pumpAndSettle();
+    final field = tester.widget<DropdownButtonFormField<String>>(
+      find.byKey(const ValueKey('gaming-source-surfaceflinger_presentation')),
+    );
+    expect(field.onChanged, isNull);
+    expect(find.textContaining('SurfaceFlinger presentation'), findsOneWidget);
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  testWidgets(
+    'history filters providers before analytics and exports presentation identity',
+    (tester) async {
+      final scheduler = _session('scheduler');
+      final presented = {
+        ..._session(
+          'presented',
+          samples: [
+            {'tMs': 2000, 'fps': 120.4, 'meanPresentIntervalMs': 8.3},
+            {'tMs': 4000, 'fps': null, 'meanPresentIntervalMs': null},
+          ],
+        ),
+        'source': 'surfaceflinger_presentation',
+        'avgFps': 120.4,
+      };
+      final transport = _Transport(
+        (line) =>
+            'OK ${jsonEncode(line.startsWith('GET gaming.session ') ? presented : _snapshot(sessions: [scheduler, presented]))}',
+      );
+      await tester.pumpWidget(
+        MaterialApp(
+          home: GamingScreen(client: DaemonClient(transport), initialTab: 1),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('60'), findsWidgets);
+      await tester.tap(find.text('FPSGO scheduler estimates'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('SurfaceFlinger presentation · root').last);
+      await tester.pumpAndSettle();
+      expect(find.text('120.4'), findsWidgets);
+      await tester.scrollUntilVisible(
+        find.text('View analytics'),
+        200,
+        scrollable: find.byType(Scrollable).last,
+      );
+      await tester.ensureVisible(find.text('View analytics'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('View analytics'));
+      await tester.pumpAndSettle();
+      expect(transport.sent.where((s) => s.startsWith('GET gaming.session ')), [
+        'GET gaming.session presented',
+      ]);
+      await tester.tap(find.byTooltip('Export selected sessions'));
+      await tester.pumpAndSettle();
+      final document = jsonDecode(
+        (calls.singleWhere((c) => c.method == 'export').arguments
+                as Map)['json']
+            as String,
+      );
+      expect(document['source'], 'surfaceflinger_presentation');
+      expect(document['sessions'], [presented]);
+      await tester.scrollUntilVisible(
+        find.text('Mean presentation interval'),
+        300,
+        scrollable: find.byType(Scrollable).last,
+      );
+      expect(find.textContaining('not rendering time'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+      await tester.pumpWidget(const SizedBox());
     },
   );
 

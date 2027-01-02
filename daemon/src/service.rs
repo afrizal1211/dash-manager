@@ -1203,6 +1203,9 @@ fn handle_inner(line: &str) -> Result<Value, String> {
 }
 
 fn get(target: &str) -> Result<Value, String> {
+    if target == "fps.active" {
+        return crate::gaming::fps_snapshot();
+    }
     if target == "metrics" {
         return Ok(crate::telemetry::snapshot());
     }
@@ -2505,6 +2508,20 @@ mod tests {
         let value: Value = serde_json::from_str(answer.strip_prefix("OK ").unwrap()).unwrap();
         assert_eq!(value["source"], "surfaceflinger_presentation");
         assert!(value["fps"].is_null());
+    }
+
+    #[test]
+    fn selected_fps_provider_does_not_wait_for_the_control_lock() {
+        let _guard = crate::store::test_lock();
+        let control = service();
+        let (send, receive) = std::sync::mpsc::channel();
+        let worker = std::thread::spawn(move || {
+            send.send(handle("GET fps.active")).unwrap();
+        });
+        let answer = receive.recv_timeout(std::time::Duration::from_secs(2));
+        drop(control);
+        worker.join().unwrap();
+        assert!(answer.unwrap().starts_with("OK "));
     }
 
     #[test]

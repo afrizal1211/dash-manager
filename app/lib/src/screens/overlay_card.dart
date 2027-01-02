@@ -236,9 +236,9 @@ class _OverlayCardState extends State<OverlayCard> with WidgetsBindingObserver {
         ),
         SwitchListTile(
           contentPadding: EdgeInsets.zero,
-          title: const Text('Frame time'),
+          title: const Text('Frame interval'),
           subtitle: const Text(
-            'Estimated from FPS (1000 / FPS) — not measured presentation latency',
+            'Mean presentation interval with SF root; 1000 / FPS estimate with FPSGO. Neither measures rendering time.',
           ),
           value: _config.showFrameTime,
           onChanged: _loaded
@@ -272,7 +272,7 @@ class _OverlayCardState extends State<OverlayCard> with WidgetsBindingObserver {
           onPick: (colour) => _apply(_config.copyWith(fpsColor: colour)),
         ),
         _ColourRow(
-          label: 'Frame-time colour',
+          label: 'Frame-interval colour',
           colours: overlayFrameColours,
           selected: _config.frameColor,
           onPick: (colour) => _apply(_config.copyWith(frameColor: colour)),
@@ -288,9 +288,9 @@ class _OverlayCardState extends State<OverlayCard> with WidgetsBindingObserver {
         ),
         const SizedBox(height: 4),
         Text(
-          'FPS source: the foreground-attributed FPSGO scheduler report from '
-          'dashd. The Monitor source selector affects only its meter. When '
-          'an attributed reading is unavailable, the overlay shows --.',
+          'Choose the FPS source in Monitor → Games → Overlay & recording source. '
+          'All styles identify FPSGO or SF root. Unavailable readings show --; '
+          'presentation intervals are not rendering time.',
           style: body,
         ),
       ],

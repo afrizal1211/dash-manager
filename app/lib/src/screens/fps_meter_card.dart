@@ -267,7 +267,7 @@ class _FpsMeterCardState extends State<FpsMeterCard>
           ),
           const SizedBox(height: 8),
           Text(
-            'Source selection affects this meter only. Overlay and history use FPSGO.',
+            'Source selection affects this meter only. Configure overlay and recording source in Games.',
             style: Theme.of(context).textTheme.bodySmall,
           ),
           const SizedBox(height: 12),

@@ -12,6 +12,7 @@ import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.PixelFormat
+import android.graphics.Rect
 import android.graphics.RectF
 import android.graphics.drawable.GradientDrawable
 import android.os.Build
@@ -24,6 +25,7 @@ import android.view.Gravity
 import android.view.MotionEvent
 import android.view.View
 import android.view.WindowManager
+import android.view.WindowInsets
 import android.widget.LinearLayout
 import android.widget.TextView
 import org.json.JSONObject
@@ -174,8 +176,8 @@ class OverlayService : Service() {
     private val alwaysShowRows = mutableSetOf("fps")
 
     /** Bounded FPS history for charts/averages; null entries are gaps. */
-    private val history = mutableListOf<Int?>()
-    private var fpsPackage: String? = null
+    private val history = OverlayHistory()
+    private var frameExpiresMs: Long? = null
 
     private var currentConfig: OverlayConfig = OverlayConfig()
     private var running = false
@@ -294,11 +296,6 @@ class OverlayService : Service() {
         resources.displayMetrics,
     ).roundToInt()
 
-    private fun statusBarPx(): Int {
-        val id = resources.getIdentifier("status_bar_height", "dimen", "android")
-        return if (id > 0) resources.getDimensionPixelSize(id) else dp(24)
-    }
-
     private fun parseColor(value: String, fallback: Int): Int =
         runCatching { Color.parseColor(value) }.getOrElse { fallback }
 
@@ -332,11 +329,19 @@ class OverlayService : Service() {
             WindowManager.LayoutParams.TYPE_PHONE
         }
 
-    private fun clampedCustom(cfg: OverlayConfig): Pair<Int, Int> {
-        val metrics = resources.displayMetrics
-        val maxX = (metrics.widthPixels - dp(64)).coerceAtLeast(0)
-        val maxY = (metrics.heightPixels - dp(64)).coerceAtLeast(0)
-        return cfg.posXpx.coerceIn(0, maxX) to cfg.posYpx.coerceIn(0, maxY)
+    private fun safeArea(): Rect {
+        val metrics = getSystemService(WindowManager::class.java).currentWindowMetrics
+        val insets = metrics.windowInsets.getInsets(
+            WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout(),
+        )
+        return Rect(metrics.bounds).apply {
+            inset(insets.left, insets.top, insets.right, insets.bottom)
+        }
+    }
+
+    private fun clampedPosition(x: Int, y: Int): Pair<Int, Int> {
+        val area = safeArea()
+        return OverlayBounds.clamp(x, y, root?.width ?: 0, root?.height ?: 0, area.width(), area.height())
     }
 
     private fun newParams(cfg: OverlayConfig): WindowManager.LayoutParams =
@@ -353,9 +358,8 @@ class OverlayService : Service() {
         params: WindowManager.LayoutParams,
         cfg: OverlayConfig,
     ) {
-        val side = dp(12)
-        val top = statusBarPx() + dp(8)
-        val bottom = dp(16)
+        val (side, top) = clampedPosition(dp(12), dp(8))
+        val bottom = clampedPosition(0, dp(16)).second
         when (cfg.position) {
             "top_left" -> {
                 params.gravity = Gravity.TOP or Gravity.START
@@ -383,8 +387,8 @@ class OverlayService : Service() {
                 params.y = bottom
             }
             "custom" -> {
-                val (x, y) = clampedCustom(cfg)
-                params.gravity = Gravity.TOP or Gravity.START
+                val (x, y) = clampedPosition(cfg.posXpx, cfg.posYpx)
+                params.gravity = Gravity.TOP or Gravity.LEFT
                 params.x = x
                 params.y = y
             }
@@ -422,6 +426,13 @@ class OverlayService : Service() {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(10), dp(8), dp(10), dp(8))
             background = pillBackground()
+        }
+        newRoot.addOnLayoutChangeListener { view, left, top, right, bottom, oldLeft, oldTop, oldRight, oldBottom ->
+            if (right - left != oldRight - oldLeft || bottom - top != oldBottom - oldTop) {
+                view.post {
+                    if (root === view && running) applyPosition(currentConfig)
+                }
+            }
         }
         compactView = textView("-- FPS", 12f, Color.WHITE, bold = true).apply {
             visibility = if (cfg.expanded) View.GONE else View.VISIBLE
@@ -600,8 +611,7 @@ class OverlayService : Service() {
         val column = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
 
         val header = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
+            orientation = LinearLayout.VERTICAL
         }
         if (cfg.fpsEnabled) {
             val fpsView = textView("-- FPS", 18f, parseColor(cfg.fpsColor, Color.GREEN), bold = true)
@@ -653,7 +663,7 @@ class OverlayService : Service() {
 
     /** A bounded FPS line chart; gaps (null samples) break the line. */
     private inner class ChartView(context: Context) : View(context) {
-        private var data: List<Int?> = emptyList()
+        private var data: List<Double?> = emptyList()
         private var ceiling: Int? = null
         private var lineColor: Int = Color.parseColor("#4ADE80")
         private val linePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -672,7 +682,7 @@ class OverlayService : Service() {
             textAlign = Paint.Align.CENTER
         }
 
-        fun setData(samples: List<Int?>, ceilingFps: Int?, color: Int) {
+        fun setData(samples: List<Double?>, ceilingFps: Int?, color: Int) {
             data = samples
             ceiling = ceilingFps
             lineColor = color
@@ -688,7 +698,7 @@ class OverlayService : Service() {
                 canvas.drawText("Waiting for FPS…", w / 2, h / 2, textPaint)
                 return
             }
-            val maxY = maxOf(ceiling ?: 0, valid.maxOrNull() ?: 0, 60).toFloat()
+            val maxY = maxOf((ceiling ?: 0).toDouble(), valid.maxOrNull() ?: 0.0, 60.0).toFloat()
             canvas.drawLine(0f, h - dp(1), w, h - dp(1), gridPaint)
             val ceilingValue = ceiling
             if (ceilingValue != null && ceilingValue > 0) {
@@ -704,7 +714,7 @@ class OverlayService : Service() {
                     return@forEachIndexed
                 }
                 val x = if (data.size <= 1) w / 2 else index.toFloat() / (data.size - 1) * w
-                val y = h - (sample / maxY) * h * 0.92f - dp(2)
+                val y = h - (sample.toFloat() / maxY) * h * 0.92f - dp(2)
                 if (!penDown) {
                     path.moveTo(x, y)
                     penDown = true
@@ -791,8 +801,9 @@ class OverlayService : Service() {
                     downRawY = event.rawY
                     val location = IntArray(2)
                     host.getLocationOnScreen(location)
-                    startLeft = location[0]
-                    startTop = location[1]
+                    val area = safeArea()
+                    startLeft = location[0] - area.left
+                    startTop = location[1] - area.top
                     grabOffsetX = event.rawX - location[0]
                     grabOffsetY = event.rawY - location[1]
                     converted = false
@@ -805,11 +816,12 @@ class OverlayService : Service() {
                     if (!moved && abs(dx) + abs(dy) > dp(8)) moved = true
                     if (!moved) return true
                     if (!converted) {
-                        params.gravity = Gravity.TOP or Gravity.START
+                        params.gravity = Gravity.TOP or Gravity.LEFT
                         converted = true
                     }
-                    params.x = (startLeft + dx).roundToInt().coerceIn(0, maxX())
-                    params.y = (startTop + dy).roundToInt().coerceIn(0, maxY())
+                    val (x, y) = clampedPosition((startLeft + dx).roundToInt(), (startTop + dy).roundToInt())
+                    params.x = x
+                    params.y = y
                     runCatching { window?.updateViewLayout(host, params) }
                     return true
                 }
@@ -832,27 +844,22 @@ class OverlayService : Service() {
             return false
         }
 
-        private fun maxX(): Int =
-            (resources.displayMetrics.widthPixels - dp(48)).coerceAtLeast(0)
-
-        private fun maxY(): Int =
-            (resources.displayMetrics.heightPixels - dp(48)).coerceAtLeast(0)
-
         private fun snapToEdge(host: View, params: WindowManager.LayoutParams) {
-            val metrics = resources.displayMetrics
-            val width = host.width.coerceAtLeast(dp(48))
-            val height = host.height.coerceAtLeast(dp(48))
-            // params were converted to TOP|START during the drag.
+            val area = safeArea()
+            val width = host.width
+            val height = host.height
+            // Coordinates are relative to the window's inset parent.
             if (params.x < dp(28)) params.x = dp(8)
-            if (params.x + width > metrics.widthPixels - dp(28)) {
-                params.x = (metrics.widthPixels - width - dp(8)).coerceAtLeast(0)
+            if (params.x + width > area.width() - dp(28)) {
+                params.x = (area.width() - width - dp(8)).coerceAtLeast(0)
             }
             if (params.y < dp(40)) params.y = dp(8)
-            if (params.y + height > metrics.heightPixels - dp(28)) {
-                params.y = (metrics.heightPixels - height - dp(8)).coerceAtLeast(0)
+            if (params.y + height > area.height() - dp(28)) {
+                params.y = (area.height() - height - dp(8)).coerceAtLeast(0)
             }
-            params.x = params.x.coerceIn(0, maxX())
-            params.y = params.y.coerceIn(0, maxY())
+            val (x, y) = clampedPosition(params.x, params.y)
+            params.x = x
+            params.y = y
             runCatching { window?.updateViewLayout(host, params) }
         }
 
@@ -913,16 +920,22 @@ class OverlayService : Service() {
 
             val needFps = cfg.fpsEnabled || cfg.style == "chart"
             val needMetrics = cfg.expanded && cfg.metrics.isNotEmpty()
+            if (frameExpiresMs?.let { android.os.SystemClock.elapsedRealtime() >= it } == true) {
+                render("", "", cfg)
+                frameExpiresMs = null
+            }
             if ((needFps || needMetrics) && !sampleInFlight) {
                 sampleInFlight = true
                 Thread {
                     val metricsAnswer = if (needMetrics) DaemonChannel.exchange("GET metrics") else ""
-                    val fpsAnswer = if (needFps) DaemonChannel.exchange("GET fps") else ""
+                    val requestedAt = android.os.SystemClock.elapsedRealtime()
+                    val fpsAnswer = if (needFps) DaemonChannel.exchange("GET fps.active") else ""
                     handler.post {
                         sampleInFlight = false
                         if (running && isEnabled(this@OverlayService) &&
                             cfg == loadConfig(this@OverlayService)
-                        ) render(metricsAnswer, fpsAnswer, cfg)
+                        ) render(metricsAnswer, fpsAnswer, cfg,
+                            android.os.SystemClock.elapsedRealtime() - requestedAt)
                     }
                 }.start()
             } else if (!cfg.expanded && !needFps) {
@@ -957,39 +970,57 @@ class OverlayService : Service() {
         return obj.optString(key).takeIf { it.isNotBlank() }
     }
 
-    private fun render(metricsAnswer: String, fpsAnswer: String, cfg: OverlayConfig) {
+    private fun render(metricsAnswer: String, fpsAnswer: String, cfg: OverlayConfig, elapsedMs: Long = 0) {
         val metrics = body(metricsAnswer)
         val fps = body(fpsAnswer)
         refreshVisibility()
 
         val measurement = fps?.optJSONObject("measurement")
         val packageName = stringOrNull(measurement, "package")
-        val rate = OverlayFormat.foregroundFps(
+        val source = stringOrNull(measurement, "source") ?: history.source
+        val presentation = source == "surfaceflinger_presentation"
+        val rate = if (presentation) OverlayFormat.presentationFps(
+            source, stringOrNull(measurement, "status"), packageName,
+            stringOrNull(measurement, "access"), measurement?.opt("fps") as? Number,
+            measurement?.opt("meanPresentIntervalMs") as? Number,
+            measurement?.opt("frameAgeMs") as? Number, elapsedMs,
+        ) else OverlayFormat.foregroundFps(
             stringOrNull(measurement, "source"),
             stringOrNull(measurement, "status"),
             packageName,
             measurement?.opt("fps") as? Number,
             measurement?.opt("readAtUnixMs") as? Number,
-        )
-        if (packageName != fpsPackage) {
-            history.clear()
-            fpsPackage = packageName
+        )?.toDouble()
+        val interval = if (rate != null && presentation) doubleOrNull(measurement, "meanPresentIntervalMs") else null
+        frameExpiresMs = if (rate != null && presentation) {
+            android.os.SystemClock.elapsedRealtime() +
+                (2000.0 - (doubleOrNull(measurement, "frameAgeMs") ?: 2000.0) - elapsedMs).toLong()
+        } else null
+        frameExpiresMs?.let { deadline ->
+            handler.postDelayed({
+                if (running && frameExpiresMs == deadline) {
+                    render("", "", loadConfig(this@OverlayService))
+                }
+            }, (deadline - android.os.SystemClock.elapsedRealtime()).coerceAtLeast(0))
         }
-
         if (fpsAnswer.isNotEmpty() || cfg.style == "chart") {
-            history.add(rate)
             val capacity = ((cfg.chartSeconds * 1000L) / cfg.intervalMs).toInt().coerceIn(10, 240)
-            while (history.size > capacity) history.removeAt(0)
+            history.add(packageName, source, rate, capacity, measurement != null)
         }
-        val validHistory = history.filterNotNull()
+        val validHistory = history.samples.filterNotNull()
         val average = if (rate != null && validHistory.size >= 2) {
-            validHistory.sum() / validHistory.size
+            validHistory.average()
         } else {
             null
         }
         val renderer = stringOrNull(fps, "renderer") ?: stringOrNull(fps, "api")
 
-        val texts = formatSegments(metrics, rate, renderer, average, cfg)
+        val sourceLabel = when (source) {
+            "surfaceflinger_presentation" -> "SF root"
+            "fpsgo_scheduler" -> "FPSGO"
+            else -> "unknown source"
+        }
+        val texts = formatSegments(metrics, rate, renderer, average, cfg, sourceLabel, interval)
 
         for ((key, view) in views) {
             view.text = texts[key] ?: "--"
@@ -1009,7 +1040,7 @@ class OverlayService : Service() {
                 if (anyAvailable || rowKey in alwaysShowRows) View.VISIBLE else View.GONE
         }
         chartView?.setData(
-            history.toList(),
+            history.samples.toList(),
             intOrNull(fps, "ceiling"),
             parseColor(cfg.fpsColor, Color.parseColor("#4ADE80")),
         )
@@ -1017,27 +1048,32 @@ class OverlayService : Service() {
         gpuGauge?.setPercent(intOrNull(metrics, "gpuLoadPercent"))
         compactView?.text = when {
             !cfg.fpsEnabled -> "DM"
-            rate != null -> "$rate FPS · FPSGO"
-            else -> "-- FPS · FPSGO"
+            rate != null -> "${OverlayFormat.rateText(rate)} FPS · $sourceLabel"
+            else -> "-- FPS · $sourceLabel"
         }
     }
 
     private fun formatSegments(
         metrics: JSONObject?,
-        rate: Int?,
+        rate: Double?,
         renderer: String?,
-        average: Int?,
+        average: Double?,
         cfg: OverlayConfig,
+        sourceLabel: String,
+        presentInterval: Double?,
     ): Map<String, String?> {
         val out = mutableMapOf<String, String?>()
         // The Default style already labels the row "FPS", so its value is
         // the bare number; RTSS/Chart spell the unit out in the value.
         out["fps"] = rate?.let {
-            if (cfg.style == "default") "$it · FPSGO" else "$it FPS · FPSGO"
-        } ?: "-- · FPSGO"
-        out["frametime"] = rate?.let { OverlayFormat.estimatedFrameMs(it) }
+            val value = OverlayFormat.rateText(it)
+            if (cfg.style == "default") "$value · $sourceLabel" else "$value FPS · $sourceLabel"
+        } ?: "-- · $sourceLabel"
+        out["frametime"] = presentInterval?.let {
+            String.format(java.util.Locale.US, "%.2fms present", it)
+        } ?: rate?.let { OverlayFormat.estimatedFrameMs(it.toInt()) }
         out["api"] = renderer
-        out["avg"] = average?.let { "AVG $it" }
+        out["avg"] = average?.let { "AVG ${OverlayFormat.rateText(it)}" }
 
         out["cpu_util"] = intOrNull(metrics, "cpuPercent")?.let { OverlayFormat.percent(it) }
         out["cpu_temp"] = intOrNull(metrics, "cpuTempC")?.let { OverlayFormat.tempC(it) }

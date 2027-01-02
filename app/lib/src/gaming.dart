@@ -72,9 +72,11 @@ class GamingRepository {
         'name': 'dash-gaming-${DateTime.now().millisecondsSinceEpoch}.json',
         'json': const JsonEncoder.withIndent('  ').convert({
           'version': 1,
-          'source': 'fpsgo_scheduler',
+          'source': sessions.map((s) => s.source).toSet().length == 1
+              ? sessions.first.source
+              : 'mixed',
           'note':
-              'Scheduler sample estimates; reciprocal FPS is not measured frame time.',
+              'Each session identifies its source. Presentation intervals are not rendering durations. Reciprocal FPS is not measured frame time.',
           'sessions': sessions.map((session) => session.json).toList(),
         }),
       }) ??
@@ -113,6 +115,7 @@ class GameSession {
   int get startedMs => (json['startedMs'] as num?)?.toInt() ?? 0;
   int get durationMs => (json['durationMs'] as num?)?.toInt() ?? 0;
   String get reason => json['reason'] as String? ?? 'unknown';
+  String get source => json['source'] as String? ?? 'unknown';
   int get sampleCount =>
       (json['sampleCount'] as num?)?.toInt() ?? samples.length;
   int get fpsCount =>
@@ -127,7 +130,13 @@ class GameSession {
           .toList();
 }
 
-/// Statistics of equally spaced scheduler samples, never per-frame statistics.
+String gamingSourceLabel(String? source) => switch (source) {
+  'fpsgo_scheduler' => 'FPSGO scheduler estimates',
+  'surfaceflinger_presentation' => 'SurfaceFlinger presentation · root',
+  _ => 'Unknown measurement source',
+};
+
+/// Statistics of periodic samples, never per-frame statistics.
 class GamingStatistics {
   GamingStatistics(Iterable<Map<String, dynamic>> source)
     : samples = source.toList();
