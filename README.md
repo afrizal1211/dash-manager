@@ -41,7 +41,7 @@ Built for **POCO X8 Pro Max / Redmi Turbo 5 Max** — Xiaomi Dash
 
 ## Preview
 
-![Dash Manager running on Xiaomi Dash MT6991](docs/verification-2027-01-02/primary-screens.jpg)
+![Current Dash Manager UI: Overview, Tuning, Monitor, Per-App, and Settings on MT6991](docs/verification-2027-01-02/app-preview-current.jpg)
 
 [View gaming screenshots and recording details](docs/guide.md#games-recording-and-analytics)
 
