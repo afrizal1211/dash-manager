@@ -569,3 +569,45 @@ node availability on the device.
 
 M3 remains in progress: remaining advanced controls and device import/export
 of nonempty entries still need verification.
+
+### M3 brightness, swappiness, and nonempty import/export — 2027-01-02
+
+Brightness and Swappiness overrides now require valid integer live state from
+the daemon: brightness 1–255 and swappiness 0–200, matching the existing write
+contract. New drafts use the current values. Missing, null, fractional, or
+out-of-range reports disable new overrides. Existing unsupported overrides can
+still be removed. Both profile and preset saves reject unavailable or invalid
+values before sending a write. Invalid saved values remain visible with an
+explanation; the slider no longer silently clamps its thumb to a different
+value. The daemon, kernel interfaces, and existing profile format are unchanged.
+
+Twenty new regressions cover unavailable reports, invalid saved values, removal,
+save rejection, exact boundary values, and 320 × 640 logical-pixel layouts. The
+missing-brightness regression failed against the previous editor. All 175
+Flutter tests pass. Static analysis, formatting, and diff checks pass. The
+ARM64 release APK builds in 88.9 seconds with a 4 GiB memory limit, 3 GiB memory
+pressure threshold, 200% CPU quota, nice 15, and idle I/O priority. Builds and
+tests run sequentially. The idle Gradle daemon was stopped afterward.
+
+The APK installs on MT6991. Enabling the two draft overrides displays the actual
+daemon values: brightness 20/255 and swappiness 100. Moving the brightness
+slider changes only the draft to 82/255; daemon settings remain unchanged.
+Cancel preserves all settings, gaming preferences, rotation, and the profile
+file SHA-256
+`819fc8938448f5ff5e41f75c99ea1b798dc7450d49291a48585474fa0a47b9e6`.
+Unavailable-node behavior is widget-tested without modifying kernel nodes.
+
+The previously pending nonempty device import/export check is now verified.
+The Per-App Import dialog imports one disabled QA profile and one unused QA
+preset. The complete JSON displayed by Export matches the daemon document,
+including both original game profiles. Imported fields retain their values;
+the daemon normalizes absent optional fields to null or an empty CPU map.
+Only the two uniquely named QA entries are removed after verification. The
+original complete configuration, file hash, and tuning settings are restored
+exactly. No profile or preset is applied during this check.
+
+![Per-App live brightness and swappiness draft](verification-2027-01-02/profile-memory-values.jpg)
+
+This closes the nonempty device import/export verification item. Full milestone
+sign-off still requires the remaining acceptance review; broader runtime,
+permission, and battery checks remain in M7.

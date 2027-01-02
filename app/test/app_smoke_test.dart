@@ -2642,6 +2642,156 @@ void main() {
     expect(AppProfileData.fromJson(off.toJson()).fpsgo, isFalse);
   });
 
+  for (final control in [
+    (key: 'brightness', title: 'Brightness', min: 1, max: 255, live: 37),
+    (key: 'swappiness', title: 'Swappiness', min: 0, max: 200, live: 73),
+  ]) {
+    for (final state in ['missing', null, -1, control.max + 1, 1.5]) {
+      testWidgets('${control.title} disables unavailable live state $state', (
+        tester,
+      ) async {
+        mockDaemon(
+          override: (line) {
+            if (line != 'GET settings') return '';
+            final settings = _settings();
+            if (state == 'missing') {
+              settings.remove(control.key);
+            } else {
+              settings[control.key] = state;
+            }
+            return 'OK ${jsonEncode(settings)}';
+          },
+        );
+        final controller = makeController();
+        await pumpApp(tester, controller);
+        await tester.tap(find.text('Per-App'));
+        await tester.pumpAndSettle();
+        await tester.ensureVisible(find.text('Add'));
+        await tester.tap(find.text('Add'));
+        await tester.pumpAndSettle();
+        final tile = find.widgetWithText(SwitchListTile, control.title);
+        await tester.ensureVisible(tile);
+        await tester.pumpAndSettle();
+        expect(tester.widget<SwitchListTile>(tile).onChanged, isNull);
+        expect(
+          find.text('${control.title} state unavailable from daemon'),
+          findsOneWidget,
+        );
+        await tester.tap(find.text('Cancel'));
+        await tester.pumpAndSettle();
+        controller.dispose();
+      });
+    }
+
+    for (final saved in [null, control.min - 1, control.max + 1]) {
+      testWidgets(
+        '${control.title} rejects unavailable or invalid override $saved',
+        (tester) async {
+          final sent = <String>[];
+          mockDaemon(
+            sent: sent,
+            settings: {control.key: saved == null ? null : control.live},
+            profiles: {
+              'com.game': {'enabled': true, control.key: saved ?? control.live},
+            },
+            override: (line) =>
+                line.startsWith('SET app.profile ') ? 'OK {}' : '',
+          );
+          final controller = makeController();
+          await pumpApp(tester, controller);
+          await tester.tap(find.text('Per-App'));
+          await tester.pumpAndSettle();
+          await tester.ensureVisible(find.text('Edit'));
+          await tester.pumpAndSettle();
+          await tester.tap(find.text('Edit'));
+          await tester.pumpAndSettle();
+          for (final action in ['Save Profile', 'Save as preset']) {
+            await tester.tap(find.text(action));
+            await tester.pumpAndSettle();
+            expect(
+              find.text(
+                'Select a supported ${control.title} value or disable its override',
+              ),
+              findsOneWidget,
+            );
+          }
+          expect(sent.where((line) => line.startsWith('SET ')), isEmpty);
+          final tile = find.widgetWithText(SwitchListTile, control.title);
+          await tester.ensureVisible(tile);
+          await tester.pumpAndSettle();
+          final group = find.byKey(ValueKey('profile-${control.key}'));
+          expect(
+            find.descendant(of: group, matching: find.byType(Slider)),
+            findsNothing,
+          );
+          await tester.tap(tile);
+          await tester.pumpAndSettle();
+          await tester.tap(find.text('Save Profile'));
+          await tester.pumpAndSettle();
+          final write = sent.singleWhere(
+            (line) => line.startsWith('SET app.profile '),
+          );
+          expect(
+            jsonDecode(write.substring('SET app.profile '.length))['profile'],
+            {'enabled': true},
+          );
+          controller.dispose();
+        },
+      );
+    }
+
+    for (final live in [control.min, control.max]) {
+      testWidgets('${control.title} initializes from live value $live', (
+        tester,
+      ) async {
+        final sent = <String>[];
+        mockDaemon(
+          sent: sent,
+          settings: {control.key: live},
+          override: (line) =>
+              line.startsWith('SET app.profile ') ? 'OK {}' : '',
+        );
+        final controller = makeController();
+        await pumpApp(tester, controller);
+        await tester.tap(find.text('Per-App'));
+        await tester.pumpAndSettle();
+        await tester.ensureVisible(find.text('Add'));
+        await tester.tap(find.text('Add'));
+        await tester.pumpAndSettle();
+        await tester.enterText(find.byType(TextField).first, 'com.game');
+        FocusManager.instance.primaryFocus?.unfocus();
+        tester.view.physicalSize = const Size(320, 640);
+        tester.view.devicePixelRatio = 1;
+        addTearDown(tester.view.resetPhysicalSize);
+        addTearDown(tester.view.resetDevicePixelRatio);
+        await tester.pumpAndSettle();
+        final tile = find.widgetWithText(SwitchListTile, control.title);
+        await tester.ensureVisible(tile);
+        await tester.pumpAndSettle();
+        await tester.tap(tile);
+        await tester.pumpAndSettle();
+        final slider = find.descendant(
+          of: find.byKey(ValueKey('profile-${control.key}')),
+          matching: find.byType(Slider),
+        );
+        expect(tester.widget<Slider>(slider).value, live.toDouble());
+        expect(tester.widget<Slider>(slider).onChanged, isNotNull);
+        expect(sent.where((line) => line.startsWith('SET ')), isEmpty);
+        await tester.tap(find.text('Save Profile'));
+        await tester.pumpAndSettle();
+        final write = sent.singleWhere(
+          (line) => line.startsWith('SET app.profile '),
+        );
+        expect(
+          jsonDecode(write.substring('SET app.profile '.length))['profile'],
+          {'enabled': true, control.key: live},
+        );
+        expect(tester.takeException(), isNull);
+        controller.dispose();
+      });
+    }
+  }
+
   for (final state in ['missing', null, -1, 2]) {
     testWidgets('FPSGO disables unavailable live state $state', (tester) async {
       mockDaemon(

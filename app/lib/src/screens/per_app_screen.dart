@@ -686,9 +686,9 @@ class _ProfileEditorState extends State<_ProfileEditor> {
         data.ufsScheduler ??
         (schedulers.contains('none') ? 'none' : schedulers.firstOrNull ?? '');
     _useBrightness = data.brightness != null;
-    _brightness = data.brightness ?? 128;
+    _brightness = data.brightness ?? widget.controller.brightness ?? 0;
     _useSwappiness = data.swappiness != null;
-    _swappiness = data.swappiness ?? 100;
+    _swappiness = data.swappiness ?? widget.controller.swappiness ?? 0;
     _useCharging = data.charging != null;
     _charging = data.charging ?? 90;
     _useBypass = data.bypass != null;
@@ -908,6 +908,16 @@ class _ProfileEditorState extends State<_ProfileEditor> {
 
   bool get _fpsgoSupported => const [0, 1].contains(widget.controller.fpsgo);
 
+  bool get _brightnessSupported {
+    final value = widget.controller.settings['brightness'];
+    return value is int && value >= 1 && value <= 255;
+  }
+
+  bool get _swappinessSupported {
+    final value = widget.controller.settings['swappiness'];
+    return value is int && value >= 0 && value <= 200;
+  }
+
   // The daemon accepts Off or any integer percentage from 50 through 100.
   bool get _validChargeLimit =>
       _chargeLimit == 0 || (_chargeLimit >= 50 && _chargeLimit <= 100);
@@ -935,7 +945,13 @@ class _ProfileEditorState extends State<_ProfileEditor> {
   bool _validateChoices() {
     String? error;
     final memorySteps = frequencySteps(widget.controller.memoryDvfsSteps);
-    if (_useFpsgo && !_fpsgoSupported) {
+    if (_useBrightness &&
+        (!_brightnessSupported || _brightness < 1 || _brightness > 255)) {
+      error = 'Select a supported Brightness value or disable its override';
+    } else if (_useSwappiness &&
+        (!_swappinessSupported || _swappiness < 0 || _swappiness > 200)) {
+      error = 'Select a supported Swappiness value or disable its override';
+    } else if (_useFpsgo && !_fpsgoSupported) {
       error = 'Select a supported FPSGO switch or disable its override';
     } else if (_useDisplayColor &&
         !_displayModes('colorModes').contains(_displayColor)) {
@@ -1429,28 +1445,48 @@ class _ProfileEditorState extends State<_ProfileEditor> {
                         ),
                       Divider(color: palette.line),
                       _ToggleSlider(
+                        key: const ValueKey('profile-brightness'),
                         title: 'Brightness',
+                        subtitle: !_brightnessSupported
+                            ? 'Brightness state unavailable from daemon'
+                            : _useBrightness &&
+                                  (_brightness < 1 || _brightness > 255)
+                            ? 'Saved brightness outside 1–255. Disable its override.'
+                            : null,
                         enabled: _useBrightness,
-                        onToggle: (value) =>
-                            setState(() => _useBrightness = value),
+                        onToggle: !_brightnessSupported && !_useBrightness
+                            ? null
+                            : (value) => setState(() => _useBrightness = value),
                         value: _brightness.toDouble(),
                         min: 1,
                         max: 255,
                         label: '$_brightness / 255',
-                        onChanged: (value) =>
-                            setState(() => _brightness = value.toInt()),
+                        onChanged: _brightnessSupported
+                            ? (value) =>
+                                  setState(() => _brightness = value.toInt())
+                            : null,
                       ),
                       _ToggleSlider(
+                        key: const ValueKey('profile-swappiness'),
                         title: 'Swappiness',
+                        subtitle: !_swappinessSupported
+                            ? 'Swappiness state unavailable from daemon'
+                            : _useSwappiness &&
+                                  (_swappiness < 0 || _swappiness > 200)
+                            ? 'Saved swappiness outside 0–200. Disable its override.'
+                            : null,
                         enabled: _useSwappiness,
-                        onToggle: (value) =>
-                            setState(() => _useSwappiness = value),
+                        onToggle: !_swappinessSupported && !_useSwappiness
+                            ? null
+                            : (value) => setState(() => _useSwappiness = value),
                         value: _swappiness.toDouble(),
                         min: 0,
                         max: 200,
                         label: '$_swappiness',
-                        onChanged: (value) =>
-                            setState(() => _swappiness = value.toInt()),
+                        onChanged: _swappinessSupported
+                            ? (value) =>
+                                  setState(() => _swappiness = value.toInt())
+                            : null,
                       ),
                       Divider(color: palette.line),
                       SwitchListTile(
@@ -2070,7 +2106,9 @@ class _PresetNameDialogState extends State<_PresetNameDialog> {
 
 class _ToggleSlider extends StatelessWidget {
   const _ToggleSlider({
+    super.key,
     required this.title,
+    this.subtitle,
     required this.enabled,
     required this.onToggle,
     required this.value,
@@ -2081,13 +2119,14 @@ class _ToggleSlider extends StatelessWidget {
   });
 
   final String title;
+  final String? subtitle;
   final bool enabled;
-  final void Function(bool) onToggle;
+  final void Function(bool)? onToggle;
   final double value;
   final double min;
   final double max;
   final String label;
-  final void Function(double) onChanged;
+  final void Function(double)? onChanged;
 
   @override
   Widget build(BuildContext context) {
@@ -2097,12 +2136,13 @@ class _ToggleSlider extends StatelessWidget {
         SwitchListTile(
           contentPadding: EdgeInsets.zero,
           title: Text(title),
+          subtitle: subtitle == null ? null : Text(subtitle!),
           value: enabled,
           onChanged: onToggle,
         ),
-        if (enabled)
+        if (enabled && onChanged != null && value >= min && value <= max)
           Slider(
-            value: value.clamp(min, max),
+            value: value,
             min: min,
             max: max,
             divisions: (max - min).toInt(),
