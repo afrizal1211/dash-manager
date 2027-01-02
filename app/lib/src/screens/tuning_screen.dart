@@ -1,11 +1,10 @@
-/// GPU, CPU, memory and thermal controls, plus the FPS meter.
+/// GPU, CPU, memory and thermal controls.
 library;
 
 import 'package:flutter/material.dart';
 
 import '../controller.dart';
 import '../ui.dart';
-import 'fps_meter_card.dart';
 import 'power_screen.dart';
 import 'system_screen.dart';
 
@@ -124,8 +123,6 @@ class TuningScreen extends StatelessWidget {
               ],
             ),
           ),
-          const SizedBox(height: 12),
-          FpsMeterCard(controller: controller),
           const SizedBox(height: 12),
           SurfaceCard(
             title: 'MediaTek FPSGO',

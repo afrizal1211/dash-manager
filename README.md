@@ -74,8 +74,8 @@ against the installed app's UID.
 Five tabs organize hardware controls and live readings:
 
 - **Overview** — live hardware metrics, CPU clusters, device status, active controls, and system tools.
-- **Tuning** — GPU and CPU controls, FPS meter, and power settings.
-- **Monitor** — CPU, GPU, memory, battery, and temperatures with history.
+- **Tuning** — GPU and CPU controls and power settings.
+- **Monitor** — FPS source selection, hardware telemetry, callback diagnostics, and recent charts.
 - **Per-App** — foreground context, saved profiles, and global presets.
 - **Settings** — AMOLED Black, Dark, Light, System, or Dynamic color theme, interface density, reduced motion, overlay configuration, and access status.
 
@@ -167,8 +167,10 @@ for completed checks and remaining limitations.
 
 ## Monitoring and floating overlay
 
-Monitor samples hardware once per second while open. The FPS meter and all
-overlay styles use FPSGO scheduler rates attributed to the detected foreground
+Monitor samples hardware once per second while open. Its **FPS meter** offers
+**Scheduler (FPSGO)** and **Presentation (root)** sources. Selection affects the
+meter only and defaults to FPSGO when the meter is recreated. Overlay styles
+and session history continue to use FPSGO scheduler rates attributed to the detected foreground
 package through rendering-thread process identity. They never choose the fastest
 unrelated layer. Missing access, expired foreground detection, unreadable data,
 and conflicting matching layers produce unavailable FPS. The meter shows the
@@ -192,10 +194,14 @@ while no consumer requests readings.
 The daemon also exposes opt-in **SurfaceFlinger presentation diagnostics** through
 `GET fps.presentation`. This uses the existing root daemon and exact foreground
 SurfaceView names. It reports recent presentation intervals, sample age, and
-explicit unavailable states. This endpoint is not yet selectable in the app or
-used by overlays/history. Shizuku integration remains pending; ADB shell access
+explicit unavailable states. Select **Monitor → FPS meter → Presentation (root)**
+to inspect this provider. It reports actual presentation cadence and mean
+presentation interval, which is not rendering time. Invalid, ambiguous, stale,
+or missing presentation records remain unavailable without a scheduler fallback.
+Sampling pauses across hidden tabs, covered routes, and activity pause. The
+provider is not yet used by overlays/history. Shizuku integration remains pending; ADB shell access
 does not establish that a Shizuku connection is available. See the
-[M4 verification](docs/ui-redesign-roadmap.md#m4-surfaceflinger-feasibility-and-root-diagnostics--2027-01-02).
+[M4 verification](docs/ui-redesign-roadmap.md#m4-monitor-provider-selection--2027-01-02).
 
 Enable **Settings → Floating overlay → Show overlay**, then grant Android's
 **display over other apps** permission. One foreground service draws three styles:

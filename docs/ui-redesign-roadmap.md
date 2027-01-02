@@ -890,3 +890,61 @@ M4 remains in progress. The SurfaceFlinger engine now has an independently
 verified root path. App provider selection, overlay/history integration,
 Shizuku connection handling, and reliable graphics API attribution remain open.
 M7 battery and extended overhead acceptance remain unverified.
+
+### M4 Monitor provider selection — 2027-01-02
+The FPS meter now belongs to Monitor alongside hardware telemetry and application
+callback diagnostics. Tuning retains its existing FPSGO kernel control. The
+meter offers two explicit sources: **Scheduler (FPSGO)** and
+**Presentation (root)**. The selector affects this meter only. Overlay styles
+and session history retain their FPSGO provider; the UI states that limitation.
+The default is FPSGO whenever the meter is recreated, without a new persisted
+preference or a silent fallback between providers.
+
+The presentation view consumes the existing isolated `GET fps.presentation`
+endpoint through the normal daemon transport. It identifies root access, the
+foreground package, presentation cadence, mean presentation interval, last-frame
+age, frame count, and sampled window. It explicitly distinguishes the interval
+from rendering time and leaves graphics API unavailable. Source, access, status,
+package, rate, interval, frame count, window, and frame age must all be valid
+before the view displays a rate. Local monotonic elapsed time and the complete
+request duration conservatively increase the daemon-reported frame age. Frames
+older than two seconds remain unavailable, including while a refresh is pending.
+
+Only one meter request runs at a time. Source changes, hidden tabs, covered
+routes, activity pause, and disposal invalidate pending responses. Resuming
+starts from an empty measurement rather than presenting the previous source's
+value. Errors, incompatible daemon responses, unavailable timestamps, and
+ambiguous layers never trigger a scheduler fallback. Polling stops when the
+meter is hidden or paused. Opening the source menu also suspends the covered
+meter until the menu closes.
+
+Validation:
+- All 188 Flutter tests pass. Six new provider tests cover independent source
+  requests, switching, late responses, request coalescing, invalid payloads,
+  unavailable states, error recovery, transport delay, tab/route/lifecycle
+  suspension, disposal, and 320-pixel light/dark layouts. Existing meter and
+  hardware tests now navigate and scroll to the Monitor content.
+- Flutter analysis and diff checks pass. The ARM64 release APK builds in
+  43.2 seconds and installs successfully. Builds and the full suite run
+  sequentially with a 4 GiB memory limit, 3 GiB pressure threshold, CPU quota
+  of 200%, nice 15, idle I/O, and two workers. Gradle is stopped afterward.
+  Rust and Kotlin sources are unchanged at this checkpoint.
+- On the rooted MT6991, switching from FPSGO to presentation shows Dash
+  Manager's actual low-update cadence: 2.1 FPS, 483.76 ms mean interval, five
+  timestamps across 1935 ms, and a 1509 ms last-frame age in the
+  [captured view](verification-2027-01-02/fps-provider-selector.jpg). This is
+  the manager's activity, not a game or a 120 Hz display-rate substitution.
+- Changing tabs and returning preserves the selected source and reads again;
+  a captured return shows 1.6 FPS and 639.45 ms. Returning from Home first
+  displays `stale_frames` with no rate. Switching back to FPSGO restores a
+  scheduler-labeled 16 FPS reading with a 181 ms daemon-read age. These short
+  checks do not establish monitoring overhead or long-running behavior.
+- Hardware settings, complete profiles and profile file hash, gaming config,
+  all five historical sessions, and native preferences match the baseline
+  after verification. Recording is inactive, controls are unowned, and the
+  original Accessibility service remains enabled. The device is left at Home.
+
+M4 remains in progress: provider integration for overlay/history, Shizuku
+connection handling, and reliable graphics API attribution remain open. M5
+measured overlay bounds and M7 battery/extended regression acceptance also
+remain open.

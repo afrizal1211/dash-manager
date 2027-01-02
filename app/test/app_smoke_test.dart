@@ -3499,7 +3499,7 @@ void main() {
     final controller = makeController();
     await pumpApp(tester, controller);
 
-    await tester.tap(find.text('Tuning'));
+    await tester.tap(find.text('Monitor'));
     await tester.pumpAndSettle();
 
     final meter = find.text('FPS meter');
@@ -3691,6 +3691,11 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(sent, contains('GET metrics'));
+    await tester.scrollUntilVisible(
+      find.text('LIVE'),
+      200,
+      scrollable: find.byType(Scrollable).first,
+    );
     expect(find.text('37 %'), findsOneWidget);
     expect(find.text('754 MHz'), findsOneWidget);
     expect(find.text('72 %'), findsWidgets);

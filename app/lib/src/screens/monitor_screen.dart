@@ -11,6 +11,7 @@ import '../controller.dart';
 import '../ui.dart';
 import 'gaming_screen.dart';
 import 'app_callback_card.dart';
+import 'fps_meter_card.dart';
 
 class MonitorScreen extends StatefulWidget {
   const MonitorScreen({super.key});
@@ -129,6 +130,8 @@ class _MonitorScreenState extends State<MonitorScreen> {
               ],
             ),
           ),
+          const SizedBox(height: 12),
+          FpsMeterCard(controller: controller),
           const SizedBox(height: 12),
           const AppCallbackCard(),
           const SizedBox(height: 12),

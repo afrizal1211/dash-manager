@@ -288,9 +288,9 @@ class _OverlayCardState extends State<OverlayCard> with WidgetsBindingObserver {
         ),
         const SizedBox(height: 4),
         Text(
-          'FPS source: the FPSGO layer report from dashd — the same source '
-          'as the FPS meter. When no layer reports, the overlay shows -- '
-          'instead of a frozen number.',
+          'FPS source: the foreground-attributed FPSGO scheduler report from '
+          'dashd. The Monitor source selector affects only its meter. When '
+          'an attributed reading is unavailable, the overlay shows --.',
           style: body,
         ),
       ],
