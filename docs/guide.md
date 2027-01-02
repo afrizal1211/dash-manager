@@ -194,8 +194,11 @@ Enable **Settings → Floating overlay → Show overlay**, then grant Android's
 | **Chart** | FPS history, source-labeled frame interval, optional average, and CPU/GPU utilization gauges |
 
 Choose individual CPU, GPU, NPU, SoC, battery, RAM, and swap metrics. Customize
-colors, sample interval (500/1000/2000 ms), chart history (15/30/60 seconds),
-and position. Drag to move and snap to an edge; tap to toggle compact/expanded
+colors, text size (80–140%), background opacity (0–100%), sample interval
+(500/1000/2000 ms), chart history (15/30/60 seconds), and position. The Style
+preview updates while dragging a slider; settings save when the slider is
+released. Background opacity leaves text and borders visible. Drag to move and
+snap to an edge; tap to toggle compact/expanded
 view or double-tap to open the app. Temporary hide keeps the service running.
 Existing overlay metric choices migrate when the new settings are saved.
 

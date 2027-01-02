@@ -110,6 +110,8 @@ class OverlayService : Service() {
                 showAvgFps = current.showAvgFps,
                 fpsColor = current.fpsColor,
                 frameColor = current.frameColor,
+                textScalePercent = current.textScalePercent,
+                backgroundOpacityPercent = current.backgroundOpacityPercent,
                 intervalMs = current.intervalMs,
                 chartSeconds = current.chartSeconds,
                 position = current.position,
@@ -299,6 +301,12 @@ class OverlayService : Service() {
     private fun parseColor(value: String, fallback: Int): Int =
         runCatching { Color.parseColor(value) }.getOrElse { fallback }
 
+    private fun sp(value: Float): Float = TypedValue.applyDimension(
+        TypedValue.COMPLEX_UNIT_SP,
+        value * currentConfig.textScalePercent / 100f,
+        resources.displayMetrics,
+    )
+
     private fun textView(
         text: String,
         sizeSp: Float,
@@ -306,7 +314,7 @@ class OverlayService : Service() {
         bold: Boolean = false,
     ): TextView = TextView(this).apply {
         this.text = text
-        setTextSize(TypedValue.COMPLEX_UNIT_SP, sizeSp)
+        setTextSize(TypedValue.COMPLEX_UNIT_PX, sp(sizeSp))
         setTextColor(color)
         maxLines = 1
         if (bold) setTypeface(typeface, android.graphics.Typeface.BOLD)
@@ -315,7 +323,7 @@ class OverlayService : Service() {
 
     private fun pillBackground(): GradientDrawable = GradientDrawable().apply {
         cornerRadius = dp(14).toFloat()
-        setColor(Color.parseColor("#CC12121A"))
+        setColor(Color.argb((currentConfig.backgroundOpacityPercent * 255 / 100f).roundToInt(), 0x12, 0x12, 0x1A))
         setStroke(dp(1), Color.parseColor("#4A4458"))
     }
 
@@ -480,7 +488,9 @@ class OverlayService : Service() {
         }
         if (label != null) {
             val labelView = textView(label, 11f, labelColor, bold = true)
-            labelView.layoutParams = LinearLayout.LayoutParams(dp(labelWidthDp), WRAP())
+            labelView.layoutParams = LinearLayout.LayoutParams(
+                dp((labelWidthDp * currentConfig.textScalePercent / 100f).roundToInt()), WRAP(),
+            )
             row.addView(labelView)
         }
         for (segment in segments) {
@@ -678,7 +688,7 @@ class OverlayService : Service() {
         }
         private val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = muted
-            textSize = 11f * resources.displayMetrics.scaledDensity
+            textSize = sp(11f)
             textAlign = Paint.Align.CENTER
         }
 
@@ -747,13 +757,13 @@ class OverlayService : Service() {
         private val valuePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = white
             textAlign = Paint.Align.CENTER
-            textSize = 13f * resources.displayMetrics.scaledDensity
+            textSize = sp(13f)
             isFakeBoldText = true
         }
         private val labelPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = muted
             textAlign = Paint.Align.CENTER
-            textSize = 10f * resources.displayMetrics.scaledDensity
+            textSize = sp(10f)
         }
 
         fun setPercent(value: Int?) {
@@ -762,7 +772,8 @@ class OverlayService : Service() {
         }
 
         override fun onMeasure(widthSpec: Int, heightSpec: Int) {
-            setMeasuredDimension(dp(64), dp(72))
+            val scale = currentConfig.textScalePercent / 100f
+            setMeasuredDimension(dp((64 * scale).roundToInt()), dp((72 * scale).roundToInt()))
         }
 
         override fun onDraw(canvas: Canvas) {

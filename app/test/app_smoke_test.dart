@@ -3833,6 +3833,84 @@ void main() {
     }
   });
 
+  test('overlay appearance defaults and percentages round trip safely', () {
+    final old = OverlayConfig.fromMap({});
+    expect(old.textScalePercent, 100);
+    expect(old.backgroundOpacityPercent, 80);
+    final custom = old.copyWith(
+      textScalePercent: 140,
+      backgroundOpacityPercent: 25,
+    );
+    expect(OverlayConfig.fromMap(custom.toMap()), custom);
+    expect(custom, isNot(old));
+    expect({old, custom}.length, 2);
+    final bounded = OverlayConfig.fromMap({
+      'textScalePercent': -50,
+      'backgroundOpacityPercent': 150,
+    });
+    expect(bounded.textScalePercent, 80);
+    expect(bounded.backgroundOpacityPercent, 100);
+    expect(
+      OverlayConfig.fromMap({'textScalePercent': 500}).textScalePercent,
+      140,
+    );
+    expect(
+      OverlayConfig.fromMap({
+        'backgroundOpacityPercent': -5,
+      }).backgroundOpacityPercent,
+      0,
+    );
+    expect(
+      OverlayConfig.fromMap({
+        'textScalePercent': double.nan,
+        'backgroundOpacityPercent': double.infinity,
+      }),
+      old,
+    );
+  });
+
+  testWidgets('overlay previews apply appearance to every style and pill', (
+    tester,
+  ) async {
+    for (final style in ['default', 'rtss', 'chart']) {
+      for (final expanded in [true, false]) {
+        await tester.pumpWidget(
+          MaterialApp(
+            home: Scaffold(
+              body: OverlayPreview(
+                config: OverlayConfig(
+                  style: style,
+                  expanded: expanded,
+                  textScalePercent: 140,
+                  backgroundOpacityPercent: 25,
+                ),
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+        final fps = tester.widget<Text>(find.text('60 FPS').first);
+        final baseSize = !expanded
+            ? 12
+            : (style == 'chart' ? 18 : (style == 'rtss' ? 11 : 13));
+        expect(fps.style!.fontSize, closeTo(baseSize * 1.4, 0.001));
+        final panel = tester.widget<Container>(
+          find
+              .descendant(
+                of: find.byType(OverlayPreview),
+                matching: find.byType(Container),
+              )
+              .first,
+        );
+        expect(
+          (panel.decoration as BoxDecoration).color!.a,
+          closeTo(0.25, 0.001),
+        );
+        expect(tester.takeException(), isNull);
+      }
+    }
+  });
+
   testWidgets('overlay settings persist style, FPS toggles and metrics', (
     tester,
   ) async {
@@ -3882,6 +3960,49 @@ void main() {
     expect(savedConfig['style'], 'rtss');
     await scrollTo(find.text('MT6991'));
     expect(find.text('MT6991'), findsOneWidget);
+
+    // Slider movement updates the preview; release persists only once.
+    final sizeSlider = find.byKey(const ValueKey('overlay-text-size'));
+    await scrollTo(sizeSlider);
+    final rect = tester.getRect(sizeSlider);
+    final beforeDrag = calls.where((call) => call == 'config').length;
+    final gesture = await tester.startGesture(
+      Offset(rect.left + 24 + (rect.width - 48) / 3, rect.center.dy),
+    );
+    await gesture.moveTo(Offset(rect.right - 24, rect.center.dy));
+    await tester.pump();
+    expect(
+      tester
+          .widget<OverlayPreview>(find.byType(OverlayPreview))
+          .config
+          .textScalePercent,
+      140,
+    );
+    expect(calls.where((call) => call == 'config').length, beforeDrag);
+    await gesture.up();
+    await tester.pumpAndSettle();
+    expect(savedConfig['textScalePercent'], 140);
+    expect(calls.where((call) => call == 'config').length, beforeDrag + 1);
+    final opacitySlider = find.byKey(
+      const ValueKey('overlay-background-opacity'),
+    );
+    await scrollTo(opacitySlider);
+    await tester.tapAt(tester.getRect(opacitySlider).center);
+    await tester.pumpAndSettle();
+    expect(savedConfig['backgroundOpacityPercent'], 50);
+    expect(savedConfig['textScalePercent'], 140);
+    tester.view.physicalSize = const Size(320, 1800);
+    await tester.pumpAndSettle();
+    await scrollTo(find.byType(OverlayPreview));
+    expect(tester.takeException(), isNull);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    await tester.pumpAndSettle();
+    final reloaded = tester.widget<OverlayPreview>(find.byType(OverlayPreview));
+    expect(reloaded.config.textScalePercent, 140);
+    expect(reloaded.config.backgroundOpacityPercent, 50);
+    tester.view.physicalSize = const Size(1080, 2400);
+    await tester.pumpAndSettle();
 
     // Metrics tab: disabling CPU utilization removes it from the save.
     await scrollTo(segment('Metrics'));

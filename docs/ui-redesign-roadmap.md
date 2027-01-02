@@ -78,19 +78,21 @@ measured overhead, unresolved limitations, and evidence in the final report.
 
 ## Current status
 
-The latest verified checkpoint integrates the root presentation provider with
-all overlay styles, new gaming recordings, source-filtered history, analytics,
-and JSON export. Games owns the persisted overlay/recording source; the Monitor
-meter retains its independent selector. Shizuku is outside the requested scope.
+The latest M5 checkpoint adds overlay text size, background opacity, and a live
+Style preview. All three native styles retain their measurement source and
+measured bounds. The preceding M4 integration covers root presentation FPS,
+recordings, source-filtered history, analytics, and JSON export. Games owns the
+persisted overlay/recording source; Monitor retains its independent selector.
+Shizuku is outside the requested scope.
 
-Validation passes 190 Flutter tests, 153 Rust tests, and 19 Android JVM tests,
-plus Flutter analysis and Clippy. Live MT6991 checks cover actual game
-presentation readings, source locks, history/export, stale readings, and measured
-overlay bounds through dragging, rotation, collapse, and expansion. See the
-[integration checkpoint](#m4-root-overlay-and-recording-integration--2027-01-02)
-for evidence and limitations. These checks do not complete every milestone gate:
-reliable game graphics API attribution and extended device overhead/QA remain
-unverified, and the remaining M5/M7 scope still needs review.
+Current validation passes 192 Flutter tests, 20 Android JVM tests, Flutter
+analysis, and an ARM64 release build. Live MT6991 checks cover appearance
+persistence, resizing, dragging, rotation, collapse, expansion, and restoration.
+The unchanged Rust backend passed 153 tests and Clippy at the preceding
+[integration checkpoint](#m4-root-overlay-and-recording-integration--2027-01-02).
+See the [appearance checkpoint](#m5-overlay-appearance--2027-01-02) for current
+evidence. Remaining M5 controls and M7 extended overhead/QA still require work;
+reliable graphics API attribution remains unverified.
 
 ## Initial foundation checkpoint
 
@@ -1045,3 +1047,46 @@ checks. Game screenshots containing account or social information are omitted.
 Remaining M5 appearance/interaction requirements and M7 extended battery, CPU,
 memory, and regression acceptance still require review and measurement. This
 checkpoint does not mark the entire redesign complete.
+
+### M5 overlay appearance — 2027-01-02
+
+Settings → Floating overlay → Style now provides text size from 80–140% and
+background opacity from 0–100%. The preview follows each slider while dragging;
+preferences save on release. Existing configurations retain 100% text and 80%
+background opacity. Native text, chart waiting labels, and CPU/GPU gauges scale
+together. Background opacity affects the panel fill while preserving text and
+borders. The same controls apply to Default, RTSS, Chart, and collapsed views.
+
+A 320 px Settings test exposed overflowing position choices and the backend
+value row. Dropdowns now use the available width, long values wrap, and wide
+previews scroll horizontally. Existing theme and telemetry behavior is retained.
+
+Validation:
+
+- All 192 Flutter tests and 20 Android JVM tests pass. Flutter analysis,
+  formatting, and diff checks pass. Coverage includes legacy defaults, map
+  round trips, invalid percentage inputs, every preview style, persistence on
+  slider release, lifecycle reload, and the narrow Settings layout.
+- The 18.8 MB ARM64 release APK builds in 118.3 seconds and installs successfully.
+  Heavy checks run sequentially with a 4 GiB memory limit, 3 GiB pressure
+  threshold, 200% CPU quota, nice 15, idle I/O, and two workers. Gradle is stopped
+  afterward. The Rust backend is unchanged in this checkpoint.
+- Real Settings interactions save 140% text and 25% background opacity. Both
+  values survive a process restart and appear in a fresh Settings instance.
+  Native panel pixels change at 0%, 25%, and 100% opacity. At 100% versus 140%
+  text, settled window heights increase from 264 to 351 px for Default, 309 to
+  411 px for RTSS, and 666 to 843 px for Chart with the selected metrics.
+- At 140%, Chart stays inside its inset parent after dragging to the lower-left
+  edge, collapsing, expanding, and portrait/landscape rotation. Measurements
+  wait for asynchronous layout to settle; transient frames are excluded.
+- Hardware settings, profiles and their file hash, gaming configuration, all
+  five original sessions, native preferences, and rotation match the baseline.
+  Accessibility is enabled and bound. Overlay and recording are off, kernel
+  controls are unowned, and the device returns to Monitor.
+
+See the [Style capture](verification-2027-01-02/overlay-appearance-settings.jpg)
+and [sanitized evidence](verification-2027-01-02/overlay-appearance.json).
+These are appearance checks, not sustained gaming or overhead benchmarks.
+Metric reordering, floating bubble behavior, remaining appearance controls and
+full overlay theme review remain within M5. M7 extended battery, CPU, memory,
+and regression acceptance also remain open.

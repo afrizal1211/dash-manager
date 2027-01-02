@@ -142,6 +142,29 @@ class OverlayConfigTest {
     }
 
     @Test
+    fun appearanceDefaultsRoundTripAndRejectInvalidPercentages() {
+        val old = OverlayConfig.fromMap(emptyMap<String, Any>())
+        assertEquals(100, old.textScalePercent)
+        assertEquals(80, old.backgroundOpacityPercent)
+        val custom = old.copy(textScalePercent = 140, backgroundOpacityPercent = 25)
+        assertEquals(custom, OverlayConfig.fromMap(custom.toMap()))
+        assertFalse(old.hierarchySignature() == custom.hierarchySignature())
+        assertFalse(old.hierarchySignature() == old.copy(backgroundOpacityPercent = 0).hierarchySignature())
+        val bounded = OverlayConfig.fromMap(mapOf(
+            "textScalePercent" to -50, "backgroundOpacityPercent" to 150,
+        ))
+        assertEquals(80, bounded.textScalePercent)
+        assertEquals(100, bounded.backgroundOpacityPercent)
+        assertEquals(140, OverlayConfig.fromMap(mapOf("textScalePercent" to 500)).textScalePercent)
+        assertEquals(0, OverlayConfig.fromMap(mapOf("backgroundOpacityPercent" to -5)).backgroundOpacityPercent)
+        val invalid = OverlayConfig.fromMap(mapOf(
+            "textScalePercent" to Double.NaN, "backgroundOpacityPercent" to Double.POSITIVE_INFINITY,
+        ))
+        assertEquals(old.textScalePercent, invalid.textScalePercent)
+        assertEquals(old.backgroundOpacityPercent, invalid.backgroundOpacityPercent)
+    }
+
+    @Test
     fun formattingLabelsFrameTimeAsEstimated() {
         assertEquals("~16.7ms est", OverlayFormat.estimatedFrameMs(60))
         assertNull(OverlayFormat.estimatedFrameMs(0))

@@ -211,8 +211,8 @@ class _OverlayCardState extends State<OverlayCard> with WidgetsBindingObserver {
             ],
           ),
           const SizedBox(height: 6),
-          Align(
-            alignment: Alignment.centerLeft,
+          SingleChildScrollView(
+            scrollDirection: Axis.horizontal,
             child: OverlayPreview(config: _config),
           ),
         ],
@@ -351,6 +351,40 @@ class _OverlayCardState extends State<OverlayCard> with WidgetsBindingObserver {
                   }
                 : null,
           ),
+        Text('Text size · ${_config.textScalePercent}%'),
+        Slider(
+          key: const ValueKey('overlay-text-size'),
+          min: 80,
+          max: 140,
+          divisions: 6,
+          value: _config.textScalePercent.toDouble(),
+          label: '${_config.textScalePercent}%',
+          semanticFormatterCallback: (value) => '${value.round()} percent',
+          onChanged: _loaded
+              ? (value) => setState(() {
+                  _config = _config.copyWith(textScalePercent: value.round());
+                })
+              : null,
+          onChangeEnd: _loaded ? (_) => _apply(_config) : null,
+        ),
+        Text('Background opacity · ${_config.backgroundOpacityPercent}%'),
+        Slider(
+          key: const ValueKey('overlay-background-opacity'),
+          min: 0,
+          max: 100,
+          divisions: 20,
+          value: _config.backgroundOpacityPercent.toDouble(),
+          label: '${_config.backgroundOpacityPercent}%',
+          semanticFormatterCallback: (value) => '${value.round()} percent',
+          onChanged: _loaded
+              ? (value) => setState(() {
+                  _config = _config.copyWith(
+                    backgroundOpacityPercent: value.round(),
+                  );
+                })
+              : null,
+          onChangeEnd: _loaded ? (_) => _apply(_config) : null,
+        ),
         _DropdownRow<String>(
           label: 'Position',
           value: overlayPositions.any((p) => p.$1 == _config.position)
@@ -464,15 +498,20 @@ class _DropdownRow<T> extends StatelessWidget {
   Widget build(BuildContext context) {
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: 4),
-      child: Row(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Expanded(child: Text(label)),
+          Text(label),
           DropdownButton<T>(
+            isExpanded: true,
             value: value,
             underline: const SizedBox.shrink(),
             items: [
               for (final item in items)
-                DropdownMenuItem(value: item, child: Text(labelFor(item))),
+                DropdownMenuItem(
+                  value: item,
+                  child: Text(labelFor(item), maxLines: 2),
+                ),
             ],
             onChanged: onChanged == null
                 ? null
@@ -531,7 +570,10 @@ class OverlayPreview extends StatelessWidget {
 
   final OverlayConfig config;
 
-  static const _background = Color(0xCC12121A);
+  Color get _background => const Color(
+    0xFF12121A,
+  ).withValues(alpha: config.backgroundOpacityPercent / 100);
+  double get _textScale => config.textScalePercent / 100;
   static const _cyan = Color(0xFF7DD7FC);
   static const _white = Color(0xFFF2F2F7);
   static const _muted = Color(0xFF9B97AD);
@@ -559,7 +601,7 @@ class OverlayPreview extends StatelessWidget {
         _sampleValues[key] ?? '--',
         style: TextStyle(
           color: _segmentColour(key),
-          fontSize: size,
+          fontSize: size * _textScale,
           fontWeight: bold ? FontWeight.w700 : FontWeight.w400,
           fontFeatures: const [FontFeature.tabularFigures()],
         ),
@@ -582,12 +624,12 @@ class OverlayPreview extends StatelessWidget {
         mainAxisSize: MainAxisSize.min,
         children: [
           SizedBox(
-            width: fixedLabel ? 48 : 34,
+            width: (fixedLabel ? 48 : 34) * _textScale,
             child: Text(
               label,
               style: TextStyle(
                 color: labelColour,
-                fontSize: 11,
+                fontSize: 11 * _textScale,
                 fontWeight: FontWeight.w700,
               ),
             ),
@@ -610,13 +652,13 @@ class OverlayPreview extends StatelessWidget {
             child: Row(
               mainAxisSize: MainAxisSize.min,
               children: [
-                const SizedBox(
-                  width: 34,
+                SizedBox(
+                  width: 34 * _textScale,
                   child: Text(
                     'FPS',
                     style: TextStyle(
                       color: _cyan,
-                      fontSize: 11,
+                      fontSize: 11 * _textScale,
                       fontWeight: FontWeight.w700,
                     ),
                   ),
@@ -660,13 +702,13 @@ class OverlayPreview extends StatelessWidget {
             child: Row(
               mainAxisSize: MainAxisSize.min,
               children: [
-                const SizedBox(
-                  width: 48,
+                SizedBox(
+                  width: 48 * _textScale,
                   child: Text(
                     'FPS',
                     style: TextStyle(
                       color: Color(0xFFFF7A7A),
-                      fontSize: 11,
+                      fontSize: 11 * _textScale,
                       fontWeight: FontWeight.w700,
                     ),
                   ),
@@ -680,13 +722,13 @@ class OverlayPreview extends StatelessWidget {
       crossAxisAlignment: CrossAxisAlignment.start,
       mainAxisSize: MainAxisSize.min,
       children: [
-        const Padding(
-          padding: EdgeInsets.only(bottom: 4),
+        Padding(
+          padding: const EdgeInsets.only(bottom: 4),
           child: Text(
             'MT6991',
             style: TextStyle(
               color: _white,
-              fontSize: 11,
+              fontSize: 11 * _textScale,
               fontWeight: FontWeight.w700,
             ),
           ),
@@ -726,8 +768,8 @@ class OverlayPreview extends StatelessWidget {
       mainAxisSize: MainAxisSize.min,
       children: [
         SizedBox(
-          width: 64,
-          height: 64,
+          width: 64 * _textScale,
+          height: 64 * _textScale,
           child: Stack(
             alignment: Alignment.center,
             children: [
@@ -739,16 +781,19 @@ class OverlayPreview extends StatelessWidget {
               ),
               Text(
                 value,
-                style: const TextStyle(
+                style: TextStyle(
                   color: _white,
-                  fontSize: 13,
+                  fontSize: 13 * _textScale,
                   fontWeight: FontWeight.w700,
                 ),
               ),
             ],
           ),
         ),
-        Text(label, style: const TextStyle(color: _muted, fontSize: 10)),
+        Text(
+          label,
+          style: TextStyle(color: _muted, fontSize: 10 * _textScale),
+        ),
       ],
     );
   }
@@ -758,7 +803,7 @@ class OverlayPreview extends StatelessWidget {
       crossAxisAlignment: CrossAxisAlignment.start,
       mainAxisSize: MainAxisSize.min,
       children: [
-        Row(
+        Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
@@ -821,7 +866,7 @@ class OverlayPreview extends StatelessWidget {
           config.fpsEnabled ? _sampleValues['fps']! : 'DM',
           style: TextStyle(
             color: config.fpsEnabled ? _colourFromHex(config.fpsColor) : _white,
-            fontSize: 12,
+            fontSize: 12 * _textScale,
             fontWeight: FontWeight.w700,
           ),
         ),

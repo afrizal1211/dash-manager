@@ -22,6 +22,8 @@ data class OverlayConfig(
     val showAvgFps: Boolean = false,
     val fpsColor: String = DEFAULT_FPS_COLOR,
     val frameColor: String = DEFAULT_FRAME_COLOR,
+    val textScalePercent: Int = 100,
+    val backgroundOpacityPercent: Int = 80,
     val intervalMs: Long = 1000L,
     val chartSeconds: Int = 30,
     val position: String = "top_center",
@@ -39,6 +41,8 @@ data class OverlayConfig(
         showAvgFps,
         fpsColor,
         frameColor,
+        textScalePercent,
+        backgroundOpacityPercent,
         chartSeconds,
         expanded,
         metrics.sorted().joinToString(","),
@@ -52,6 +56,8 @@ data class OverlayConfig(
         "showAvgFps" to showAvgFps,
         "fpsColor" to fpsColor,
         "frameColor" to frameColor,
+        "textScalePercent" to textScalePercent,
+        "backgroundOpacityPercent" to backgroundOpacityPercent,
         "intervalMs" to intervalMs.toInt(),
         "chartSeconds" to chartSeconds,
         "position" to position,
@@ -148,6 +154,11 @@ data class OverlayConfig(
             return CHART_SECONDS.minByOrNull { kotlin.math.abs(it - raw) } ?: 30
         }
 
+        fun percent(value: Any?, fallback: Int, min: Int, max: Int): Int {
+            val number = (value as? Number)?.toDouble()?.takeIf { it.isFinite() } ?: return fallback
+            return number.coerceIn(min.toDouble(), max.toDouble()).toInt()
+        }
+
         /** A config built from channel data; anything unknown falls back. */
         fun fromMap(raw: Map<*, *>): OverlayConfig {
             val style = (raw["style"] as? String)?.takeIf { it in STYLES } ?: "default"
@@ -168,6 +179,8 @@ data class OverlayConfig(
                 showAvgFps = boolAt("showAvgFps", false),
                 fpsColor = sanitizeColor(raw["fpsColor"], DEFAULT_FPS_COLOR),
                 frameColor = sanitizeColor(raw["frameColor"], DEFAULT_FRAME_COLOR),
+                textScalePercent = percent(raw["textScalePercent"], 100, 80, 140),
+                backgroundOpacityPercent = percent(raw["backgroundOpacityPercent"], 80, 0, 100),
                 intervalMs = nearestInterval(raw["intervalMs"]),
                 chartSeconds = nearestChartSeconds(raw["chartSeconds"]),
                 position = position,
@@ -209,6 +222,8 @@ object OverlayConfigStore {
                     OverlayConfig.DEFAULT_FRAME_COLOR,
                 ),
                 intervalMs = OverlayConfig.nearestInterval(store.getInt("o_interval_ms", 1000)),
+                textScalePercent = store.getInt("o_text_scale_percent", 100).coerceIn(80, 140),
+                backgroundOpacityPercent = store.getInt("o_background_opacity_percent", 80).coerceIn(0, 100),
                 chartSeconds = OverlayConfig.nearestChartSeconds(
                     store.getInt("o_chart_seconds", 30),
                 ),
@@ -241,6 +256,8 @@ object OverlayConfigStore {
             .putBoolean("o_show_avg", config.showAvgFps)
             .putString("o_fps_color", config.fpsColor)
             .putString("o_frame_color", config.frameColor)
+            .putInt("o_text_scale_percent", config.textScalePercent)
+            .putInt("o_background_opacity_percent", config.backgroundOpacityPercent)
             .putInt("o_interval_ms", config.intervalMs.toInt())
             .putInt("o_chart_seconds", config.chartSeconds)
             .putString("o_position", config.position)

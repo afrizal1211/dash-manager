@@ -154,6 +154,8 @@ class OverlayConfig {
     this.showAvgFps = false,
     this.fpsColor = '#4ADE80',
     this.frameColor = '#FFA940',
+    this.textScalePercent = 100,
+    this.backgroundOpacityPercent = 80,
     this.intervalMs = 1000,
     this.chartSeconds = 30,
     this.position = 'top_center',
@@ -196,6 +198,8 @@ class OverlayConfig {
   final int posYpx;
   final bool expanded;
   final Set<String> metrics;
+  final int textScalePercent;
+  final int backgroundOpacityPercent;
 
   OverlayConfig copyWith({
     String? style,
@@ -205,6 +209,8 @@ class OverlayConfig {
     bool? showAvgFps,
     String? fpsColor,
     String? frameColor,
+    int? textScalePercent,
+    int? backgroundOpacityPercent,
     int? intervalMs,
     int? chartSeconds,
     String? position,
@@ -220,6 +226,9 @@ class OverlayConfig {
     showAvgFps: showAvgFps ?? this.showAvgFps,
     fpsColor: fpsColor ?? this.fpsColor,
     frameColor: frameColor ?? this.frameColor,
+    textScalePercent: textScalePercent ?? this.textScalePercent,
+    backgroundOpacityPercent:
+        backgroundOpacityPercent ?? this.backgroundOpacityPercent,
     intervalMs: intervalMs ?? this.intervalMs,
     chartSeconds: chartSeconds ?? this.chartSeconds,
     position: position ?? this.position,
@@ -237,6 +246,8 @@ class OverlayConfig {
     'showAvgFps': showAvgFps,
     'fpsColor': fpsColor,
     'frameColor': frameColor,
+    'textScalePercent': textScalePercent,
+    'backgroundOpacityPercent': backgroundOpacityPercent,
     'intervalMs': intervalMs,
     'chartSeconds': chartSeconds,
     'position': position,
@@ -269,6 +280,9 @@ class OverlayConfig {
     return best;
   }
 
+  static int _percent(Object? value, int fallback, int min, int max) =>
+      value is num && value.isFinite ? value.clamp(min, max).toInt() : fallback;
+
   /// A config built from channel data; anything unknown falls back safely.
   factory OverlayConfig.fromMap(Map<dynamic, dynamic> raw) {
     final style = raw['style'];
@@ -284,6 +298,13 @@ class OverlayConfig {
       showAvgFps: raw['showAvgFps'] as bool? ?? false,
       fpsColor: _color(raw['fpsColor'], '#4ADE80'),
       frameColor: _color(raw['frameColor'], '#FFA940'),
+      textScalePercent: _percent(raw['textScalePercent'], 100, 80, 140),
+      backgroundOpacityPercent: _percent(
+        raw['backgroundOpacityPercent'],
+        80,
+        0,
+        100,
+      ),
       intervalMs: _nearestInt(raw['intervalMs'], overlayIntervalsMs, 1000),
       chartSeconds: _nearestInt(raw['chartSeconds'], overlayChartSeconds, 30),
       position:
@@ -328,6 +349,8 @@ class OverlayConfig {
       other.showAvgFps == showAvgFps &&
       other.fpsColor == fpsColor &&
       other.frameColor == frameColor &&
+      other.textScalePercent == textScalePercent &&
+      other.backgroundOpacityPercent == backgroundOpacityPercent &&
       other.intervalMs == intervalMs &&
       other.chartSeconds == chartSeconds &&
       other.position == position &&
@@ -346,6 +369,8 @@ class OverlayConfig {
     showAvgFps,
     fpsColor,
     frameColor,
+    textScalePercent,
+    backgroundOpacityPercent,
     intervalMs,
     chartSeconds,
     position,

@@ -1,0 +1,240 @@
+{
+  "date": "2027-01-02",
+  "scope": "M5 overlay text size and background opacity",
+  "device": {
+    "platform": "Android",
+    "soc": "MT6991",
+    "apiLevel": 37
+  },
+  "artifacts": {
+    "releaseApkSha256": "f1fdf2c0cff4e9e9acd0c4ba199c644c6243b10eea3cb218f83c03c9c29da64d"
+  },
+  "validation": {
+    "flutterTests": 192,
+    "androidJvmTests": 20,
+    "flutterAnalysis": "No issues found",
+    "releaseBuildSeconds": 118.3,
+    "releaseInstall": "Success",
+    "buildLimits": {
+      "memoryGiB": 4,
+      "memoryHighGiB": 3,
+      "cpuPercent": 200,
+      "workers": 2,
+      "nice": 15,
+      "ioClass": "idle"
+    },
+    "gradleStopped": true
+  },
+  "appearance": {
+    "legacyDefaults": {
+      "textScalePercent": 100,
+      "backgroundOpacityPercent": 80
+    },
+    "savedViaUi": {
+      "textScalePercent": 140,
+      "backgroundOpacityPercent": 25
+    },
+    "opacityEndpointsVerified": [
+      0,
+      25,
+      100
+    ],
+    "backgroundPixelRgb": {
+      "0": [
+        8,
+        10,
+        13
+      ],
+      "25": [
+        11,
+        12,
+        17
+      ],
+      "100": [
+        18,
+        18,
+        25
+      ]
+    },
+    "processRestartRetainsValues": true,
+    "freshSettingsDisplaysValues": true,
+    "flutterPreviewAndReleaseOnlySaving": "covered by widget tests"
+  },
+  "bounds": {
+    "chart-landscape-140": {
+      "parent": [
+        152,
+        152,
+        2772,
+        1223
+      ],
+      "frame": [
+        2060,
+        175,
+        2738,
+        1077
+      ]
+    },
+    "chart-portrait-140": {
+      "parent": [
+        0,
+        152,
+        1280,
+        2715
+      ],
+      "frame": [
+        568,
+        175,
+        1246,
+        1018
+      ]
+    },
+    "default-stable-100": {
+      "parent": [
+        0,
+        152,
+        1280,
+        2715
+      ],
+      "frame": [
+        722,
+        175,
+        1246,
+        439
+      ]
+    },
+    "default-stable-140": {
+      "parent": [
+        0,
+        152,
+        1280,
+        2715
+      ],
+      "frame": [
+        613,
+        175,
+        1246,
+        526
+      ]
+    },
+    "rtss-stable-100": {
+      "parent": [
+        0,
+        152,
+        1280,
+        2715
+      ],
+      "frame": [
+        800,
+        175,
+        1246,
+        484
+      ]
+    },
+    "rtss-stable-140": {
+      "parent": [
+        0,
+        152,
+        1280,
+        2715
+      ],
+      "frame": [
+        757,
+        175,
+        1246,
+        586
+      ]
+    },
+    "chart-stable-100": {
+      "parent": [
+        0,
+        152,
+        1280,
+        2715
+      ],
+      "frame": [
+        568,
+        175,
+        1246,
+        841
+      ]
+    },
+    "chart-stable-140": {
+      "parent": [
+        0,
+        152,
+        1280,
+        2715
+      ],
+      "frame": [
+        568,
+        175,
+        1246,
+        1018
+      ]
+    },
+    "chart-stable-drag-bottom-left": {
+      "parent": [
+        0,
+        152,
+        1280,
+        2715
+      ],
+      "frame": [
+        23,
+        1849,
+        701,
+        2692
+      ]
+    },
+    "chart-stable-collapsed": {
+      "parent": [
+        0,
+        152,
+        1280,
+        2715
+      ],
+      "frame": [
+        23,
+        1849,
+        477,
+        1959
+      ]
+    },
+    "chart-stable-expanded": {
+      "parent": [
+        0,
+        152,
+        1280,
+        2715
+      ],
+      "frame": [
+        23,
+        1813,
+        701,
+        2715
+      ]
+    }
+  },
+  "samplingNote": "Bounds captured after layout settles; immediate transitional frames excluded. FPS values are not a performance benchmark.",
+  "restoration": {
+    "hardwareSettingsMatch": true,
+    "profilesMatch": true,
+    "profileFileHashMatch": true,
+    "gamingConfigMatch": true,
+    "originalSessionsMatch": true,
+    "originalSessionCount": 5,
+    "nativePreferencesMatch": true,
+    "rotationMatch": true,
+    "accessibilityEnabledAndBound": true,
+    "recordingInactive": true,
+    "overlayOff": true,
+    "kernelControlsUnowned": true,
+    "destination": "Monitor"
+  },
+  "limitations": [
+    "No sustained performance or battery overhead benchmark in this checkpoint.",
+    "Full M5 metric reordering, bubble, additional appearance controls and theme review remain.",
+    "Graphics API attribution remains unavailable when unproven."
+  ]
+}

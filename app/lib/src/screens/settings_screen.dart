@@ -162,7 +162,13 @@ class _Field extends StatelessWidget {
               style: TextStyle(color: palette.muted, fontSize: 12),
             ),
           ),
-          Text(value, style: TextStyle(color: palette.text, fontSize: 12)),
+          Expanded(
+            child: Text(
+              value,
+              textAlign: TextAlign.right,
+              style: TextStyle(color: palette.text, fontSize: 12),
+            ),
+          ),
         ],
       ),
     );
