@@ -645,3 +645,61 @@ evidence is the 175-test Flutter suite from the preceding implementation; no
 application code changes or rebuild are required for these live checks.
 Continue with M4 provider correctness. Cross-screen visual, permission, overhead,
 and long-running device acceptance remain in M7.
+
+### M4 foreground FPS attribution — 2027-01-02
+
+The live meter and all three overlay styles now consume an explicitly attributed
+FPSGO scheduler measurement. Previously, the highest diagnostic layer could be
+presented as foreground FPS, including an unrelated SystemUI layer. The daemon
+reuses the existing foreground heartbeat, which expires after eight seconds,
+and matches each rendering thread's `/proc/<tid>/cmdline` to the exact package
+or its colon-suffixed subprocess. Missing identity and conflicting matching
+rates remain unavailable. Zero FPS remains a valid scheduler reading.
+
+`GET fps` preserves existing diagnostic fields and adds `measurement` with
+`source`, `status`, `package`, `fps`, `readAtUnixMs`, and
+`frameTimestampAvailable`. The source is `fpsgo_scheduler`. The timestamp records
+the daemon read, not individual frame presentation. Disabled or unreadable
+FPSGO, an expired detector heartbeat, no matching thread, and ambiguous matching
+layers have distinct states. Neither clients nor daemon fall back to the fastest
+unrelated layer.
+
+The meter displays source, package, read age, and unavailable reasons. Empty or
+failed responses clear old diagnostics. FPS requests coalesce; disposed
+controllers ignore late replies; hidden tabs and background application states
+skip meter polling. Clients reject unavailable, invalid, future-dated, and
+older-than-eight-second readings. Overlay history resets when the detected
+package changes, and unavailable readings do not display an old average.
+
+Device verification on rooted MT6991 covers:
+
+- Honor of Kings rates of 26, 77, 117, and 120 FPS matched unchanged kernel
+  readings immediately before and after each daemon request. A transition with
+  conflicting game layers returned `ambiguous_layers` and no FPS.
+- Removing Dash Manager's Accessibility access temporarily and waiting ten
+  seconds returned `foreground_unavailable`, null package, and null FPS despite
+  SystemUI still reporting 120 FPS. The original access configuration was restored.
+- Default, RTSS, and Chart displayed the attributed game rate and an explicit
+  FPSGO label in landscape. The meter separately showed Dash Manager at 42 FPS
+  while its diagnostic SystemUI layer reported 120 FPS.
+- Original hardware settings, complete profile document and file SHA-256, all
+  five historical sessions, gaming preferences, overlay preferences, rotation,
+  and Accessibility configuration match the saved baseline afterward. Overlay
+  is off, recording is inactive, and no kernel controls remain owned.
+
+![Foreground rate differs from unrelated SystemUI diagnostics](verification-2027-01-02/fps-source-attribution.jpg)
+
+Regression checks pass: 138 Rust tests, 178 Flutter tests, and 14 Android JVM
+tests; Flutter analysis and Clippy with warnings denied are clean. The new
+320 × 640 meter check exposed a frequency-label overflow in Tuning. Wrapping
+the exact minimum/maximum labels fixes that overflow without changing frequency
+steps or apply behavior. The ARM64 daemon and release APK build and are installed
+on the device. Builds run sequentially with a 4 GiB memory cap, 3 GiB memory
+pressure threshold, 200% CPU quota, nice 15, and idle I/O priority. The idle
+Gradle daemon is stopped afterward.
+
+This closes the fastest-layer attribution defect and the stale meter-response
+defect. M4 remains in progress: coordinated telemetry sampling, Choreographer
+application callback measurement, SurfaceFlinger/Shizuku feasibility, and
+graphics API availability still require work. This checkpoint does not claim
+game presentation timing or complete M5 bounds and permission acceptance.

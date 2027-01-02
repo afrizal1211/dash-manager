@@ -151,3 +151,13 @@ page-aligned) and swapped in on device; the running daemon is the new build.
 Visibility requests refuse to create a disabled service. Service destruction clears temporary hide state. Sampling permits one outstanding daemon request pair and discards responses after stop, disable, or configuration changes.
 
 Android compilation and existing JVM tests passed: ./gradlew :app:testDebugUnitTest --offline. Device verification and delayed-response regression coverage remain pending. No commit or push occurred.
+
+## 10. M4 attribution follow-up
+
+The preceding build and publication statements describe the earlier checkpoints.
+The current implementation replaces maximum-layer FPS selection with an explicit
+foreground FPSGO measurement. Default, RTSS, and Chart identify the source as
+FPSGO, reset history across package changes, and suppress unavailable averages.
+The latest tests, rooted MT6991 verification, restored device state, and remaining
+M4/M5 acceptance limits are recorded in the
+[M4 roadmap checkpoint](ui-redesign-roadmap.md#m4-foreground-fps-attribution--2027-01-02).

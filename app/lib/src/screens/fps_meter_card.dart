@@ -31,9 +31,7 @@ class _FpsMeterCardState extends State<FpsMeterCard> {
 
   Timer? _timer;
 
-  /// The last non-empty layer list. FPSGO drops rows for a frame or two when
-  /// a layer goes idle, and a list that blinks away is worse than one that
-  /// holds its last reading.
+  /// Diagnostic rows from the latest response; empty/error responses clear them.
   List<_Layer> _layers = const [];
 
   @override
@@ -59,7 +57,13 @@ class _FpsMeterCardState extends State<FpsMeterCard> {
 
   Future<void> _sample() async {
     // A hidden tab keeps its last reading but stops polling.
-    if (!mounted || !TickerMode.valuesOf(context).enabled) return;
+    if (!mounted ||
+        !TickerMode.valuesOf(context).enabled ||
+        WidgetsBinding.instance.lifecycleState != AppLifecycleState.resumed) {
+      return;
+    }
+    // Refresh read age even while an earlier request is still pending.
+    setState(() {});
     await widget.controller.sampleFps();
     if (!mounted) return;
     final fresh = widget.controller.fpsLayers
@@ -71,7 +75,7 @@ class _FpsMeterCardState extends State<FpsMeterCard> {
           ),
         )
         .toList();
-    if (fresh.isNotEmpty) setState(() => _layers = fresh);
+    setState(() => _layers = fresh);
   }
 
   @override
@@ -81,19 +85,35 @@ class _FpsMeterCardState extends State<FpsMeterCard> {
     final ceiling = controller.fpsCeiling;
     final load = controller.gpuLoadPercent;
     final processes = controller.fpsProcesses.take(3).toList();
-    final scheduler = controller.fpsgoEnabled;
+    final rate = controller.foregroundFps;
+    final age = controller.fpsReadAgeMs;
+    final package = controller.fpsMeasurement['package'];
+    final unavailable =
+        controller.fpsError ??
+        switch (controller.fpsMeasurement['status']) {
+          'disabled' => 'FPSGO is disabled.',
+          'state_unavailable' => 'FPSGO state is unavailable.',
+          'node_unavailable' => 'FPSGO data is unreadable.',
+          'foreground_unavailable' =>
+            'Foreground app unavailable. Check Accessibility access.',
+          'no_matching_layer' =>
+            'No rendering thread matches the detected app.',
+          'ambiguous_layers' => 'Matching layers report conflicting FPS.',
+          'available' => 'Scheduler read expired or invalid.',
+          _ => 'Attributed FPS unavailable. Check daemon compatibility.',
+        };
     final layers = _layers;
-    // The busiest layer leads: it is the app the user is watching.
+    // Sorting diagnostics never determines the foreground measurement.
     final ranked = [...layers]..sort((a, b) => b.fps.compareTo(a.fps));
     return SurfaceCard(
       title: 'FPS meter',
       subtitle: ceiling == null
-          ? 'Live frame rate from the FPSGO scheduler'
-          : 'Live frame rate · panel ceiling $ceiling Hz',
+          ? 'FPSGO scheduler · not presentation timing'
+          : 'FPSGO scheduler · panel ceiling $ceiling Hz',
       leading: const Icon(Icons.monitor_heart_outlined),
       trailing: StatusPill(
-        label: scheduler == null ? 'OFF' : (scheduler ? 'LIVE' : 'PAUSED'),
-        color: scheduler == false ? palette.warn : palette.accent,
+        label: rate == null ? 'NO FPS' : 'SCHEDULER',
+        color: rate == null ? palette.warn : palette.accent,
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -101,8 +121,8 @@ class _FpsMeterCardState extends State<FpsMeterCard> {
           MetricGrid(
             children: [
               MetricTile(
-                label: ranked.isEmpty ? 'FPS' : ranked.first.name,
-                value: ranked.isEmpty ? '--' : '${ranked.first.fps}',
+                label: 'Foreground FPS',
+                value: rate == null ? '--' : '$rate',
                 unit: 'FPS',
                 icon: Icons.speed,
                 color: palette.accent,
@@ -114,16 +134,33 @@ class _FpsMeterCardState extends State<FpsMeterCard> {
               ),
             ],
           ),
+          if (package is String && package.isNotEmpty) ...[
+            const SizedBox(height: 8),
+            Text(package, style: Theme.of(context).textTheme.bodySmall),
+          ],
+          const SizedBox(height: 8),
+          Text(
+            age == null
+                ? 'Scheduler read time unavailable. Frame timestamps unavailable.'
+                : 'Scheduler read $age ms ago. Frame timestamps unavailable.',
+            style: Theme.of(context).textTheme.bodySmall,
+          ),
+          if (rate == null) ...[
+            const SizedBox(height: 8),
+            Text(unavailable, style: TextStyle(color: palette.warn)),
+          ],
           if (layers.isEmpty) ...[
             const SizedBox(height: 10),
             Text(
-              'No rendering layer is reporting yet. Open a game or a video '
-              'and the meter picks it up.',
+              'No diagnostic rendering layers in the latest response.',
               style: Theme.of(context).textTheme.bodySmall,
             ),
           ] else ...[
             const SizedBox(height: 12),
-            Text('Layers', style: Theme.of(context).textTheme.bodySmall),
+            Text(
+              'Diagnostic layers · not foreground identity',
+              style: Theme.of(context).textTheme.bodySmall,
+            ),
             const SizedBox(height: 4),
             for (final layer in ranked.take(_shown))
               Padding(

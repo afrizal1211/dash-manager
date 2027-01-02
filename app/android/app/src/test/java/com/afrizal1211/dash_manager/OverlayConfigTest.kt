@@ -12,6 +12,23 @@ import org.junit.Test
  * the device acceptance run; everything decidable without Android is here.
  */
 class OverlayConfigTest {
+    @Test
+    fun foregroundRateRequiresAttributionAndRecentRead() {
+        assertEquals(60, OverlayFormat.foregroundFps("fpsgo_scheduler", "available", "com.game", 60, 9000, 10_000))
+        assertEquals(0, OverlayFormat.foregroundFps("fpsgo_scheduler", "available", "com.game", 0, 9000, 10_000))
+        assertEquals(60, OverlayFormat.foregroundFps("fpsgo_scheduler", "available", "com.game", 60, 2000, 10_000))
+        for (rate in listOf<Number?>(null, -1, 1001, 60.5, Double.NaN, Double.POSITIVE_INFINITY)) {
+            assertNull(OverlayFormat.foregroundFps("fpsgo_scheduler", "available", "com.game", rate, 9000, 10_000))
+        }
+        for (time in listOf<Number?>(null, 0, 1999, 10_001, 9000.5, Double.NaN)) {
+            assertNull(OverlayFormat.foregroundFps("fpsgo_scheduler", "available", "com.game", 60, time, 10_000))
+        }
+        assertNull(OverlayFormat.foregroundFps(null, "available", "com.game", 60, 9000, 10_000))
+        assertNull(OverlayFormat.foregroundFps("choreographer", "available", "com.game", 60, 9000, 10_000))
+        assertNull(OverlayFormat.foregroundFps("fpsgo_scheduler", "ambiguous_layers", "com.game", 60, 9000, 10_000))
+        assertNull(OverlayFormat.foregroundFps("fpsgo_scheduler", "available", null, 60, 9000, 10_000))
+    }
+
 
     @Test
     fun legacyChoicesArePreservedNotReset() {

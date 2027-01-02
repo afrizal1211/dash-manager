@@ -175,6 +175,7 @@ class OverlayService : Service() {
 
     /** Bounded FPS history for charts/averages; null entries are gaps. */
     private val history = mutableListOf<Int?>()
+    private var fpsPackage: String? = null
 
     private var currentConfig: OverlayConfig = OverlayConfig()
     private var running = false
@@ -924,7 +925,7 @@ class OverlayService : Service() {
                         ) render(metricsAnswer, fpsAnswer, cfg)
                     }
                 }.start()
-            } else if (!cfg.expanded) {
+            } else if (!cfg.expanded && !needFps) {
                 handler.post { render("", "", cfg) }
             }
             handler.postDelayed(this, cfg.intervalMs)
@@ -961,14 +962,19 @@ class OverlayService : Service() {
         val fps = body(fpsAnswer)
         refreshVisibility()
 
-        // The busiest layer is the app in front; its rate answers
-        // "is this game smooth". This is the same FPS the meter card shows.
-        val layers = fps?.optJSONArray("layers")
-        val rate = layers?.let { list ->
-            (0 until list.length())
-                .mapNotNull { index -> list.optJSONObject(index) }
-                .maxOfOrNull { it.optInt("fps", 0) }
-        }?.takeIf { it > 0 }
+        val measurement = fps?.optJSONObject("measurement")
+        val packageName = stringOrNull(measurement, "package")
+        val rate = OverlayFormat.foregroundFps(
+            stringOrNull(measurement, "source"),
+            stringOrNull(measurement, "status"),
+            packageName,
+            measurement?.opt("fps") as? Number,
+            measurement?.opt("readAtUnixMs") as? Number,
+        )
+        if (packageName != fpsPackage) {
+            history.clear()
+            fpsPackage = packageName
+        }
 
         if (fpsAnswer.isNotEmpty() || cfg.style == "chart") {
             history.add(rate)
@@ -976,7 +982,7 @@ class OverlayService : Service() {
             while (history.size > capacity) history.removeAt(0)
         }
         val validHistory = history.filterNotNull()
-        val average = if (validHistory.size >= 2) {
+        val average = if (rate != null && validHistory.size >= 2) {
             validHistory.sum() / validHistory.size
         } else {
             null
@@ -1011,8 +1017,8 @@ class OverlayService : Service() {
         gpuGauge?.setPercent(intOrNull(metrics, "gpuLoadPercent"))
         compactView?.text = when {
             !cfg.fpsEnabled -> "DM"
-            rate != null -> "$rate FPS"
-            else -> "-- FPS"
+            rate != null -> "$rate FPS · FPSGO"
+            else -> "-- FPS · FPSGO"
         }
     }
 
@@ -1026,7 +1032,9 @@ class OverlayService : Service() {
         val out = mutableMapOf<String, String?>()
         // The Default style already labels the row "FPS", so its value is
         // the bare number; RTSS/Chart spell the unit out in the value.
-        out["fps"] = rate?.let { if (cfg.style == "default") "$it" else "$it FPS" }
+        out["fps"] = rate?.let {
+            if (cfg.style == "default") "$it · FPSGO" else "$it FPS · FPSGO"
+        } ?: "-- · FPSGO"
         out["frametime"] = rate?.let { OverlayFormat.estimatedFrameMs(it) }
         out["api"] = renderer
         out["avg"] = average?.let { "AVG $it" }

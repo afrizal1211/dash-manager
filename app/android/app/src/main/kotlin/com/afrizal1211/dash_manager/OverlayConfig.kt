@@ -257,6 +257,24 @@ object OverlayConfigStore {
 
 /** Pure formatting helpers shared by every overlay style. */
 object OverlayFormat {
+    /** Accept only a recent, explicitly attributed scheduler measurement. */
+    fun foregroundFps(
+        source: String?,
+        status: String?,
+        packageName: String?,
+        value: Number?,
+        readAtUnixMs: Number?,
+        nowMs: Long = System.currentTimeMillis(),
+    ): Int? {
+        if (source != "fpsgo_scheduler" || status != "available" || packageName.isNullOrBlank()) return null
+        val rate = value?.toDouble() ?: return null
+        val readAt = readAtUnixMs?.toDouble() ?: return null
+        if (!rate.isFinite() || rate !in 0.0..1000.0 || rate != rate.toInt().toDouble()) return null
+        if (!readAt.isFinite() || readAt <= 0 || readAt != readAt.toLong().toDouble()) return null
+        val age = nowMs - readAt.toLong()
+        return if (age in 0..8000) rate.toInt() else null
+    }
+
     fun tempC(value: Int): String = "$value°C"
 
     fun tempC(value: Double): String = String.format(java.util.Locale.US, "%.1f°C", value)

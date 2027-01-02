@@ -375,27 +375,31 @@ class _FrequencyRangeFieldState extends State<FrequencyRangeField> {
               'Requested range unavailable: ${_label(minHz)} – ${_label(maxHz)}. '
               'Adjust the range to supported steps.',
             ),
-          Row(
+          Wrap(
+            alignment: WrapAlignment.spaceBetween,
+            spacing: 12,
+            runSpacing: 8,
             children: [
-              Icon(Icons.arrow_downward, size: 14, color: palette.muted),
-              const SizedBox(width: 6),
-              Text(
-                'Min ${_label(low)}',
-                style: TextStyle(
-                  color: palette.text,
-                  fontWeight: FontWeight.w600,
+              for (final bound in [
+                (Icons.arrow_downward, 'Min ${_label(low)}'),
+                (Icons.arrow_upward, 'Max ${_label(high)}'),
+              ])
+                Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(bound.$1, size: 14, color: palette.muted),
+                    const SizedBox(width: 6),
+                    Flexible(
+                      child: Text(
+                        bound.$2,
+                        style: TextStyle(
+                          color: palette.text,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                    ),
+                  ],
                 ),
-              ),
-              const Spacer(),
-              Icon(Icons.arrow_upward, size: 14, color: palette.muted),
-              const SizedBox(width: 6),
-              Text(
-                'Max ${_label(high)}',
-                style: TextStyle(
-                  color: palette.text,
-                  fontWeight: FontWeight.w600,
-                ),
-              ),
             ],
           ),
           if (steps.length > 1) ...[

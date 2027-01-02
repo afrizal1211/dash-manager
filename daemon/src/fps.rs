@@ -10,6 +10,7 @@
 
 use crate::dash;
 use crate::node;
+use serde_json::{Value, json};
 use std::path::Path;
 
 /// One rendering layer as FPSGO reports it.
@@ -128,6 +129,54 @@ pub fn report() -> Result<Report, String> {
     Ok(parse_status(&raw))
 }
 
+/// Scheduler diagnostics and a separately attributed foreground reading.
+pub fn snapshot(package: Option<&str>) -> Value {
+    let report = report();
+    let enabled = enabled();
+    let measurement = measurement(report.as_ref().ok(), enabled, package, |tid| {
+        std::fs::read(format!("/proc/{tid}/cmdline")).ok()
+    });
+    let report = report.unwrap_or_default();
+    json!({
+        "measurement": measurement,
+        "ceiling": report.ceiling,
+        "layers": report.layers.iter().map(|layer| json!({
+            "name": layer.name, "fps": layer.current_fps, "targetFps": layer.target_fps,
+        })).collect::<Vec<_>>(),
+        "processes": processes().unwrap_or_default().into_iter()
+            .map(|(pid, percent)| json!({"pid": pid, "percent": percent})).collect::<Vec<_>>(),
+        "gpuLoadPercent": gpu_utilization().ok(),
+        "fpsgoEnabled": enabled,
+    })
+}
+
+fn measurement(
+    report: Option<&Report>,
+    enabled: Option<i64>,
+    package: Option<&str>,
+    command: impl FnMut(u32) -> Option<Vec<u8>>,
+) -> Value {
+    let reading = match (report, enabled, package.filter(|p| !p.is_empty())) {
+        (_, None, _) | (_, Some(2..), _) | (_, Some(..=-1), _) => Err("state_unavailable"),
+        (_, Some(0), _) => Err("disabled"),
+        (None, _, _) => Err("node_unavailable"),
+        (_, _, None) => Err("foreground_unavailable"),
+        (Some(report), _, Some(package)) => attributed_fps(report, package, command),
+    };
+    let read_at = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .ok()
+        .map(|time| time.as_millis().min(u128::from(u64::MAX)) as u64);
+    json!({
+        "source": "fpsgo_scheduler",
+        "status": reading.as_ref().err().copied().unwrap_or("available"),
+        "package": package,
+        "fps": reading.ok(),
+        "readAtUnixMs": read_at,
+        "frameTimestampAvailable": false,
+    })
+}
+
 /// Scheduler FPS for a package whose rendering thread still belongs to it.
 /// Truncated kernel names are not identities. Disagreeing matching layers
 /// remain unavailable rather than choosing the largest value.
@@ -139,19 +188,23 @@ pub fn for_package(package: &str) -> Option<i64> {
     attributed_fps(&report, package, |tid| {
         std::fs::read(format!("/proc/{tid}/cmdline")).ok()
     })
+    .ok()
 }
 
 fn attributed_fps(
     report: &Report,
     package: &str,
     mut command: impl FnMut(u32) -> Option<Vec<u8>>,
-) -> Option<i64> {
+) -> Result<i64, &'static str> {
     let mut matched = None;
     for layer in &report.layers {
         let Some(raw) = layer.tid.and_then(&mut command) else {
             continue;
         };
-        let name = std::str::from_utf8(raw.split(|byte| *byte == 0).next()?).ok()?;
+        let Ok(name) = std::str::from_utf8(raw.split(|byte| *byte == 0).next().unwrap_or_default())
+        else {
+            continue;
+        };
         if name != package
             && !name
                 .strip_prefix(package)
@@ -160,11 +213,11 @@ fn attributed_fps(
             continue;
         }
         if matched.is_some_and(|fps| fps != layer.current_fps) {
-            return None;
+            return Err("ambiguous_layers");
         }
         matched = Some(layer.current_fps);
     }
-    matched
+    matched.ok_or("no_matching_layer")
 }
 
 /// The live per-process share list, busiest first.
@@ -235,24 +288,92 @@ dfps_ceiling:120\n";
                 b"com.game2\0".to_vec()
             })
         };
-        assert_eq!(attributed_fps(&report, "com.game", read), Some(60));
-        assert_eq!(attributed_fps(&report, "com.missing", read), None);
-        assert_eq!(attributed_fps(&report, "com.game", |_| None), None);
+        assert_eq!(attributed_fps(&report, "com.game", read), Ok(60));
+        assert_eq!(
+            attributed_fps(&report, "com.missing", read),
+            Err("no_matching_layer")
+        );
+        assert_eq!(
+            attributed_fps(&report, "com.game", |_| None),
+            Err("no_matching_layer")
+        );
         let ambiguous =
             parse_status("tid name currentFPS targetFPS\n1 game 60 120\n2 game 90 120\n");
         assert_eq!(
             attributed_fps(&ambiguous, "com.game", |_| Some(b"com.game\0".to_vec())),
-            None
+            Err("ambiguous_layers")
         );
         let same = parse_status("tid name currentFPS targetFPS\n1 game 60 120\n2 game 60 120\n");
         assert_eq!(
             attributed_fps(&same, "com.game", |_| Some(b"com.game\0".to_vec())),
-            Some(60)
+            Ok(60)
         );
         let invalid = parse_status(
             "tid name currentFPS targetFPS\n1 game -1 120\n2 game bad 120\n3 game 1001 120\n",
         );
         assert!(invalid.layers.is_empty());
+    }
+
+    #[test]
+    fn foreground_measurement_explains_unavailable_and_scheduler_source() {
+        let report =
+            parse_status("tid name currentFPS targetFPS\n1 truncated 60 120\n2 system 120 120\n");
+        let read = |tid| {
+            Some(if tid == 1 {
+                b"com.game:render\0".to_vec()
+            } else {
+                b"com.system\0".to_vec()
+            })
+        };
+        let value = measurement(Some(&report), Some(1), Some("com.game"), read);
+        assert_eq!(value["fps"], 60);
+        assert_eq!(value["package"], "com.game");
+        assert_eq!(value["source"], "fpsgo_scheduler");
+        assert_eq!(value["status"], "available");
+        assert_eq!(value["frameTimestampAvailable"], false);
+        assert!(value["readAtUnixMs"].as_u64().unwrap() > 0);
+        for (report, state, package, status) in [
+            (Some(&report), Some(0), Some("com.game"), "disabled"),
+            (Some(&report), None, Some("com.game"), "state_unavailable"),
+            (
+                Some(&report),
+                Some(2),
+                Some("com.game"),
+                "state_unavailable",
+            ),
+            (
+                Some(&report),
+                Some(-1),
+                Some("com.game"),
+                "state_unavailable",
+            ),
+            (None, Some(1), Some("com.game"), "node_unavailable"),
+            (Some(&report), Some(1), None, "foreground_unavailable"),
+            (Some(&report), Some(1), Some(""), "foreground_unavailable"),
+            (
+                Some(&report),
+                Some(1),
+                Some("com.missing"),
+                "no_matching_layer",
+            ),
+        ] {
+            let value = measurement(report, state, package, read);
+            assert_eq!(value["status"], status);
+            assert!(value["fps"].is_null());
+        }
+        let ambiguous =
+            parse_status("tid name currentFPS targetFPS\n1 game 60 120\n3 game 90 120\n");
+        assert_eq!(
+            measurement(Some(&ambiguous), Some(1), Some("com.game"), |_| Some(
+                b"com.game\0".to_vec()
+            ))["status"],
+            "ambiguous_layers"
+        );
+        let idle = parse_status("tid name currentFPS targetFPS\n1 game 0 120\n");
+        assert_eq!(
+            measurement(Some(&idle), Some(1), Some("com.game"), read)["fps"],
+            0
+        );
     }
 
     #[test]

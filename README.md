@@ -167,8 +167,14 @@ for completed checks and remaining limitations.
 
 ## Monitoring and floating overlay
 
-Monitor samples hardware once per second while open. The FPS meter uses the
-existing daemon FPSGO layer report. Missing sensors remain unavailable.
+Monitor samples hardware once per second while open. The FPS meter and all
+overlay styles use FPSGO scheduler rates attributed to the detected foreground
+package through rendering-thread process identity. They never choose the fastest
+unrelated layer. Missing access, expired foreground detection, unreadable data,
+and conflicting matching layers produce unavailable FPS. The meter shows the
+measurement source and daemon-read age; FPSGO does not expose frame timestamps.
+These scheduler rates are not measured presentation timing. Missing sensors
+remain unavailable.
 
 Enable **Settings → Floating overlay → Show overlay**, then grant Android's
 **display over other apps** permission. One foreground service draws three styles:
@@ -387,6 +393,13 @@ settings` includes the same two fields. The charge limit is ownership bit
 first) and `GET cpu` includes `frequencies` per cluster (the cpufreq OPP
 table in kHz, fastest first). The app's range editors move only along those
 kernel steps, for global controls and per-app profiles alike.
+
+`GET fps` preserves its diagnostic `layers`, `processes`, GPU load, and ceiling
+fields. Its additive `measurement` object contains `source`, `status`, `package`,
+`fps`, `readAtUnixMs`, and `frameTimestampAvailable`. The source is
+`fpsgo_scheduler`; only `status: available` carries an attributed rate. Foreground
+heartbeats expire after eight seconds. The read timestamp records when the daemon
+examines scheduler data, not when an individual frame was presented.
 
 </details>
 

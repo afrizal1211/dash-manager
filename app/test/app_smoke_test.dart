@@ -205,9 +205,17 @@ Map<String, dynamic> _zram() => {
 
 Map<String, dynamic> _fps() => {
   'ceiling': 120,
+  'measurement': {
+    'source': 'fpsgo_scheduler',
+    'status': 'available',
+    'package': 'com.game',
+    'fps': 60,
+    'readAtUnixMs': DateTime.now().millisecondsSinceEpoch,
+    'frameTimestampAvailable': false,
+  },
   'layers': [
-    {'name': 'com.game/com.game.MainActivity', 'fps': 118, 'targetFps': 120},
-    {'name': 'ndroid.systemui', 'fps': 60, 'targetFps': 120},
+    {'name': 'com.game/com.game.MainActivity', 'fps': 60, 'targetFps': 120},
+    {'name': 'ndroid.systemui', 'fps': 118, 'targetFps': 120},
   ],
   'processes': [
     {'pid': 4321, 'percent': 76},
@@ -3477,8 +3485,17 @@ void main() {
   testWidgets('the FPS meter samples the daemon and shows its layers', (
     tester,
   ) async {
+    tester.view.physicalSize = const Size(320, 640);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
     final sent = <String>[];
-    mockDaemon(sent: sent);
+    var response = '';
+    mockDaemon(
+      sent: sent,
+      override: (line) => line == 'GET fps' ? response : '',
+    );
     final controller = makeController();
     await pumpApp(tester, controller);
 
@@ -3494,11 +3511,37 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(sent, contains('GET fps'));
-    // The busiest layer is both the headline tile and a row in the list.
+    // SystemUI is faster, but only the attributed foreground rate leads.
     expect(find.text('com.game/com.game.MainActivity'), findsWidgets);
-    expect(find.text('118 FPS'), findsOneWidget);
+    expect(find.text('60 FPS'), findsOneWidget);
     expect(find.text('43%'), findsOneWidget);
     expect(find.text('pid 4321'), findsOneWidget);
+    expect(find.textContaining('FPSGO scheduler'), findsOneWidget);
+    expect(find.textContaining('Frame timestamps unavailable'), findsOneWidget);
+    response = 'OK {"layers":[],"measurement":{"status":"no_matching_layer"}}';
+    await tester.pump(const Duration(seconds: 1));
+    await tester.pumpAndSettle();
+    expect(find.text('com.game/com.game.MainActivity'), findsNothing);
+    expect(find.text('60 FPS'), findsNothing);
+    expect(
+      find.text('No rendering thread matches the detected app.'),
+      findsOneWidget,
+    );
+    response = 'ERR device disconnected';
+    await tester.pump(const Duration(seconds: 1));
+    await tester.pumpAndSettle();
+    expect(find.text('device disconnected'), findsOneWidget);
+    expect(controller.fpsDetail, isEmpty);
+    final count = sent.where((line) => line == 'GET fps').length;
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
+    await tester.pump(const Duration(seconds: 2));
+    expect(sent.where((line) => line == 'GET fps'), hasLength(count));
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    response = 'OK ${jsonEncode(_fps())}';
+    await tester.pump(const Duration(seconds: 1));
+    await tester.pumpAndSettle();
+    expect(find.text('60 FPS'), findsOneWidget);
+    expect(controller.fpsError, isNull);
     controller.dispose();
   });
 

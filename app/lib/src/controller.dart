@@ -560,6 +560,8 @@ class DashController extends ChangeNotifier {
 
   /// The last frame-rate sample, refreshed on demand by the FPS meter.
   Map<String, dynamic> fpsDetail = const {};
+  String? fpsError;
+  Future<void>? _fpsRequest;
 
   /// The last hardware snapshot, refreshed on demand by the monitors.
   Map<String, dynamic> metricsDetail = const {};
@@ -586,6 +588,41 @@ class DashController extends ChangeNotifier {
           .whereType<Map<String, dynamic>>()
           .toList();
 
+  Map<String, dynamic> get fpsMeasurement =>
+      fpsDetail['measurement'] is Map<String, dynamic>
+      ? fpsDetail['measurement'] as Map<String, dynamic>
+      : const {};
+
+  /// Age of the daemon read, not the age of the scheduler's underlying frames.
+  int? get fpsReadAgeMs {
+    final timestamp = fpsMeasurement['readAtUnixMs'];
+    if (timestamp is! int || timestamp <= 0) return null;
+    final age = DateTime.now().millisecondsSinceEpoch - timestamp;
+    return age >= 0 ? age : null;
+  }
+
+  /// Only a recent, package-attributed scheduler rate can lead the meter.
+  int? get foregroundFps {
+    final reading = fpsMeasurement;
+    final package = reading['package'];
+    final rate = reading['fps'];
+    final age = fpsReadAgeMs;
+    if (reading['source'] != 'fpsgo_scheduler' ||
+        reading['status'] != 'available' ||
+        package is! String ||
+        package.trim().isEmpty ||
+        rate is! num ||
+        !rate.isFinite ||
+        rate < 0 ||
+        rate > 1000 ||
+        rate != rate.toInt() ||
+        age == null ||
+        age > 8000) {
+      return null;
+    }
+    return rate.toInt();
+  }
+
   /// The panel frame-rate ceiling FPSGO reports, when it states one.
   int? get fpsCeiling => (fpsDetail['ceiling'] as num?)?.toInt();
 
@@ -609,15 +646,32 @@ class DashController extends ChangeNotifier {
   ///
   /// The meter polls this, so it deliberately skips [refresh]: re-reading a
   /// dozen hardware nodes every second would cost more than the meter needs.
-  Future<void> sampleFps() async {
-    final answer = await client.request('GET', 'fps');
-    if (answer case DaemonOk(:final value)) {
-      fpsDetail = value as Map<String, dynamic>? ?? const {};
-      notifyListeners();
-    } else if (answer case DaemonError(:final message)) {
-      error = message;
-      notifyListeners();
+  Future<void> sampleFps() {
+    if (_disposed) return Future.value();
+    return _fpsRequest ??= _readFps().whenComplete(() {
+      _fpsRequest = null;
+    });
+  }
+
+  Future<void> _readFps() async {
+    try {
+      final answer = await client.request('GET', 'fps');
+      if (_disposed) return;
+      if (answer case DaemonOk(value: final Map<String, dynamic> value)) {
+        fpsDetail = value;
+        fpsError = null;
+      } else {
+        fpsDetail = const {};
+        fpsError = answer is DaemonError
+            ? answer.message
+            : 'Daemon sent an invalid FPS snapshot';
+      }
+    } catch (failure) {
+      if (_disposed) return;
+      fpsDetail = const {};
+      fpsError = 'FPS monitoring unavailable: $failure';
     }
+    if (!_disposed) notifyListeners();
   }
 
   /// Whether FPSGO is scheduling frames at the last sample.

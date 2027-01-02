@@ -367,6 +367,14 @@ impl Engine {
         Ok(())
     }
 
+    fn foreground_package(&self, now: u64) -> Option<&str> {
+        (!self.foreground.package.is_empty()
+            && now
+                .checked_sub(self.last_heartbeat_ms)
+                .is_some_and(|age| age <= HEARTBEAT_MS))
+        .then_some(self.foreground.package.as_str())
+    }
+
     fn sample_target(&mut self, now: u64) -> Result<Option<(String, String)>, String> {
         if self
             .armed
@@ -536,6 +544,14 @@ fn with_engine<T>(operation: impl FnOnce(&mut Engine) -> Result<T, String>) -> R
     result
 }
 
+/// The latest detected package, independent of profile or recording activation.
+/// Expired heartbeats must not identify a foreground FPS reading.
+pub fn foreground_package() -> Option<String> {
+    with_engine(|engine| Ok(engine.foreground_package(monotonic_ms()).map(str::to_owned)))
+        .ok()
+        .flatten()
+}
+
 /// Requests are handled outside the tuning service mutex.
 pub fn handle(verb: &str, target: &str) -> Result<Value, String> {
     let (name, argument) = target.split_once(' ').unwrap_or((target, ""));
@@ -682,6 +698,29 @@ mod tests {
             json!({"overlay": false})
         );
         assert!(engine.sample_target(10_000).unwrap().is_none());
+        assert!(engine.active.is_none());
+        assert!(!folder.0.exists());
+    }
+
+    #[test]
+    fn foreground_identity_expires_even_when_recording_is_off() {
+        let folder = Fixture::new();
+        let mut engine = folder.engine();
+        assert_eq!(engine.foreground_package(0), None);
+        engine
+            .foreground(game("com.game", true), 100, 1000)
+            .unwrap();
+        assert_eq!(engine.foreground_package(99), None);
+        assert_eq!(engine.foreground_package(8100), Some("com.game"));
+        assert_eq!(engine.foreground_package(8101), None);
+        engine
+            .foreground(game("com.other", false), 9000, 10_000)
+            .unwrap();
+        assert_eq!(engine.foreground_package(9000), Some("com.other"));
+        engine
+            .foreground(Foreground::default(), 9100, 10_100)
+            .unwrap();
+        assert_eq!(engine.foreground_package(9100), None);
         assert!(engine.active.is_none());
         assert!(!folder.0.exists());
     }
